@@ -27,9 +27,13 @@ import { formatCopSymbol, ESTIMATED_FARE_RANGE_MARGIN_COP } from "@/lib/tariff/p
 import { offerTripToDrivers } from "@/lib/dispatch";
 import { computeAutomaticEtaRange } from "@/lib/eta-auto";
 import {
+  extractExplicitPickup,
+  isGreetingOnly,
+  parseMobilityIntent,
   pickupOfferZone,
   resolveOfferOrigin,
   resolvePickupLabelFromText,
+  stripLeadingGreeting,
 } from "@/lib/booking/intent";
 import { clearSession, getSession, upsertSession } from "@/lib/sessions";
 import {
@@ -440,10 +444,13 @@ async function continueAfterPickupCaptured(
       cleared,
       pickupZoneLabel(cleared),
     );
-    await sendTextMessage(
-      phone,
-      await cms("P_PICKUP_CONFIRMED_LABEL", { label }),
-    );
+    // Sin texto de origen útil no se envía "Te recogeremos en Punto de recogida".
+    if (!isGenericPickupOrigin(label)) {
+      await sendTextMessage(
+        phone,
+        await cms("P_PICKUP_CONFIRMED_LABEL", { label }),
+      );
+    }
     await resolveTextToPlace(phone, name, pendingDropoff, "dropoff", {
       ...session,
       state: "WAITING_DROPOFF_TEXT",
@@ -733,15 +740,18 @@ export type BookingIntentSlots = {
 };
 
 /**
- * Entrada natural (Agent Zero):
- * - Un lugar → conservar texto + pedir GPS WhatsApp (punto exacto)
- * - Origen + destino claros → GPS origen, destino pendiente para Places
- * - Solo intención / Solicitar servicio → "¿Dónde te recogemos?"
+ * Entrada natural: se pide solo el dato que falta.
+ * - Origen + destino → cotización directa (Places alta confianza); si no se
+ *   pueden ubicar con seguridad, GPS del origen y destino pendiente.
+ * - Solo destino → "¿Desde dónde te recogemos?" (ubicación o texto).
+ * - Solo origen → "¿A dónde vas?"; el GPS exacto se pide al tener destino.
+ * - Sin datos → "¿A dónde vamos hoy?".
  */
 export async function startBookingFromIntent(
   phone: string,
   name: string,
   slots: BookingIntentSlots,
+  options?: { welcome?: boolean },
 ): Promise<void> {
   const { assertPassengerCanRequestService } = await import(
     "@/lib/passenger-access"
@@ -750,24 +760,138 @@ export async function startBookingFromIntent(
     return;
   }
 
+  await routeBookingSlots(phone, name, slots, {}, options);
+}
+
+/** Decide el siguiente paso con los datos que ya hay (sin volver a pedirlos). */
+async function routeBookingSlots(
+  phone: string,
+  name: string,
+  slots: BookingIntentSlots,
+  base: BookingDraft,
+  options?: { welcome?: boolean },
+): Promise<void> {
   const pickupText = slots.pickupText?.trim() || null;
   const destinationText = slots.destinationText?.trim() || null;
 
-  if (pickupText) {
+  if (pickupText && destinationText) {
+    if (await tryQuoteFromBothPlaces(phone, name, pickupText, destinationText)) {
+      return;
+    }
     await startPickupLocationStep(phone, name, {
       pickupLabel: pickupText,
-      pendingDropoffText: BOOKING_REQUIRE_DROPOFF
-        ? destinationText ?? undefined
-        : undefined,
+      pendingDropoffText: destinationText,
     });
     return;
   }
 
-  // Solicitar servicio sin lugar: primero texto de recogida; luego GPS obligatorio.
-  await persistDraft(phone, name, "WAITING_PICKUP_TEXT", {
-    originCapture: "label_plus_whatsapp_location",
-  }, null);
-  await sendTextMessage(phone, await cms("P_ASK_PICKUP_TEXT"));
+  if (destinationText) {
+    await askPickupForKnownDestination(phone, name, {
+      ...base,
+      pendingDropoffText: destinationText,
+    });
+    return;
+  }
+
+  if (pickupText) {
+    await persistDraft(phone, name, "WAITING_DROPOFF_TEXT", {
+      ...base,
+      originCapture: "label_plus_whatsapp_location",
+      pickupLabel: pickupText,
+    });
+    await sendTextMessage(phone, await cms("P_ASK_DESTINATION"));
+    return;
+  }
+
+  await persistDraft(
+    phone,
+    name,
+    "WAITING_DROPOFF_TEXT",
+    { ...base, originCapture: "label_plus_whatsapp_location" },
+    null,
+  );
+  await sendTextMessage(
+    phone,
+    await cms(options?.welcome ? "P_WELCOME_ASK_DESTINATION" : "P_ASK_WHERE_TO"),
+  );
+}
+
+/** Destino conocido, falta origen: ubicación WhatsApp o texto. */
+async function askPickupForKnownDestination(
+  phone: string,
+  name: string,
+  draft: BookingDraft,
+): Promise<void> {
+  await persistDraft(
+    phone,
+    name,
+    "WAITING_PICKUP_TEXT",
+    { ...draft, originCapture: "label_plus_whatsapp_location" },
+    null,
+  );
+  await sendLocationRequestMessage(
+    phone,
+    await cms("P_ASK_PICKUP_FOR_DESTINATION"),
+  );
+}
+
+/**
+ * WAITING_DROPOFF_TEXT antes de tener el punto de recogida (conversación que
+ * empezó por saludo o por origen en texto). Aprovecha lo que el pasajero diga.
+ */
+async function handleDestinationBeforePickup(
+  message: IncomingMessage,
+  phone: string,
+  name: string,
+  draft: BookingDraft,
+  session: UserSession,
+): Promise<boolean> {
+  // Regla 5: ubicación compartida = origen.
+  if (message.location) {
+    await applyPickupFromWhatsAppLocation(phone, name, draft, message.location, session);
+    return true;
+  }
+
+  const text = message.text?.trim();
+  if (!text) {
+    return false;
+  }
+
+  if (isGreetingOnly(text)) {
+    await sendTextMessage(phone, await cms("P_ASK_WHERE_TO"));
+    return true;
+  }
+
+  const knownPickup =
+    draft.pickupLabel?.trim() && draft.pickupLabel.trim() !== DEFAULT_PICKUP_LABEL
+      ? draft.pickupLabel.trim()
+      : null;
+  const parsed = parseMobilityIntent(text);
+
+  if (parsed.pickupText && parsed.destinationText) {
+    await routeBookingSlots(phone, name, parsed, draft);
+    return true;
+  }
+
+  const explicitPickup = extractExplicitPickup(text);
+  if (explicitPickup && !parsed.destinationText) {
+    // Dio el origen; si ya teníamos destino pendiente no aplica aquí.
+    await routeBookingSlots(phone, name, { pickupText: explicitPickup, destinationText: null }, draft);
+    return true;
+  }
+
+  // Respuesta a "¿A dónde vamos?": el lugar mencionado es el destino.
+  const destination =
+    parsed.destinationText ??
+    parsed.pickupText ??
+    (stripLeadingGreeting(text) || text);
+  await routeBookingSlots(
+    phone,
+    name,
+    { pickupText: knownPickup, destinationText: destination },
+    draft,
+  );
+  return true;
 }
 
 /** @deprecated Usar startBookingFromIntent (origen primero). */
@@ -1357,6 +1481,16 @@ export async function handleBookingMessage(
         route: undefined,
         quote: undefined,
       };
+      // Destino ya conocido: con ambos textos se intenta cotizar sin más preguntas.
+      if (nextDraft.pendingDropoffText?.trim()) {
+        await routeBookingSlots(
+          phone,
+          name,
+          { pickupText: label, destinationText: nextDraft.pendingDropoffText },
+          {},
+        );
+        return true;
+      }
       await startPickupLocationStep(phone, name, {
         pickupLabel: label,
         pendingDropoffText: nextDraft.pendingDropoffText,
@@ -1406,6 +1540,17 @@ export async function handleBookingMessage(
       name: savedName,
     });
     return true;
+  }
+
+  // --- Destino antes del origen (saludo / origen en texto sin GPS) ---
+  if (
+    session.state === "WAITING_DROPOFF_TEXT" &&
+    !draft.pickup?.location &&
+    !draft.pickupLocation
+  ) {
+    if (await handleDestinationBeforePickup(message, phone, name, draft, session)) {
+      return true;
+    }
   }
 
   // --- Destino: texto Places, ubicación mapa, o recuperación Sprint 29 ---

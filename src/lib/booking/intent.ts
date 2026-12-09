@@ -1,6 +1,7 @@
 /**
  * Detección de intención Mobility y extracción de origen/destino.
- * Regla: un solo lugar → origen (recogida). Origen+destino claros → ambos.
+ * Regla: un solo lugar → origen (recogida), salvo frases explícitas de destino
+ * ("voy para…", "llévame a…", "quiero ir a…"). Origen+destino claros → ambos.
  */
 
 export type MobilityIntentResult = {
@@ -51,6 +52,31 @@ const PICKUP_EXTRACTORS: RegExp[] = [
   /(?:a|al)\s+(?!servicio|viaje|taxi|transporte|conductor)(.+)$/i,
 ];
 
+/**
+ * Un solo lugar con verbo de desplazamiento del pasajero → destino.
+ * "Servicio/taxi para X" sigue siendo recogida (convención de despacho).
+ */
+const DESTINATION_EXTRACTORS: RegExp[] = [
+  /\b(?:voy|vamos|me\s+voy|ir[eé]|iremos|salgo)\s+(?:para|pa|a|al|hacia|hasta|rumbo\s+a)\s+(.+)$/i,
+  /\b(?:ll[eé]v[ae]me|ll[eé]venme|me\s+lleva[ns]?|me\s+pueden?\s+llevar)\s+(?:a|al|hacia|hasta|para)\s+(.+)$/i,
+  /\b(?:quiero|necesito|tengo\s+que|debo)\s+ir\s+(?:a|al|hacia|hasta|para)\s+(.+)$/i,
+  /\bpara\s+ir\s+(?:a|al|hacia|hasta)\s+(.+)$/i,
+  /\brumbo\s+(?:a|al)\s+(.+)$/i,
+];
+
+/** Frases que indican explícitamente el punto de recogida. */
+const EXPLICIT_PICKUP_EXTRACTORS: RegExp[] = [
+  /(?:estoy\s+en|me\s+encuentro\s+en)\s+(.+)$/i,
+  /(?:recojanme|rec[oó]janme|rec[oó]geme|recogerme)\s+(?:en\s+)?(.+)$/i,
+  /(?:^|\s)desde\s+(.+)$/i,
+];
+
+const LEADING_GREETING =
+  /^[¡!¿\s]*(?:hola+|holi|buenas(?:\s+(?:tardes|noches))?|buenos\s+d[ií]as|buen\s+d[ií]a|saludos|hey|qu[eé]\s+tal)(?![\p{L}\p{N}])\s*[,!.:;]*\s*/iu;
+
+const COURTESY_ONLY =
+  /^[¡!¿\s]*(?:c[oó]mo\s+(?:est[aá]s?|est[aá]n|vas?)|todo\s+bien|whatxia|amig[oa]s?|por\s+favor|gracias|buenas|hola+)(?![\p{L}\p{N}])\s*[,!.:;?¿]*\s*/iu;
+
 const NOISE_SUFFIX = /\s*(por\s+favor|please|ya|ahora|urgente|gracias)[.!]*$/i;
 
 function stripDiacritics(text: string): string {
@@ -63,10 +89,63 @@ export function normalizeIntentText(text: string): string {
 
 /** Quita saludo inicial para poder detectar intención en "Hola, necesito…". */
 export function stripLeadingGreeting(text: string): string {
-  return text
-    .trim()
-    .replace(/^(hola|buenas|buenos\s+d[ií]as)\s*[,!.:]?\s*/i, "")
-    .trim();
+  let rest = text.trim();
+  for (let i = 0; i < 4; i++) {
+    const next = rest.replace(LEADING_GREETING, "").trim();
+    if (next === rest) break;
+    rest = next;
+  }
+  return rest;
+}
+
+/**
+ * Mensaje que solo saluda o abre la conversación, sin datos del viaje:
+ * "Hola", "Buenas tardes", "Hola, ¿cómo estás?", "Buenas noches 👋".
+ */
+export function isGreetingOnly(text: string | null): boolean {
+  if (!text?.trim()) {
+    return false;
+  }
+  const original = text.trim();
+  let rest = stripLeadingGreeting(original);
+  const hadGreeting = rest !== original;
+  for (let i = 0; i < 4 && rest; i++) {
+    const next = rest.replace(COURTESY_ONLY, "").trim();
+    if (next === rest) break;
+    rest = next;
+  }
+  rest = rest.replace(/[\p{P}\p{S}\s]+/gu, "");
+  return hadGreeting && rest.length === 0;
+}
+
+/** Destino explícito en una frase sin origen ("Voy para Multicentro"). */
+export function extractDestinationOnly(text: string): string | null {
+  const trimmed = stripLeadingGreeting(text);
+  for (const re of DESTINATION_EXTRACTORS) {
+    const m = trimmed.match(re);
+    if (m?.[1]) {
+      const cleaned = cleanPlace(m[1]);
+      if (cleaned) {
+        return cleaned;
+      }
+    }
+  }
+  return null;
+}
+
+/** Recogida indicada explícitamente ("estoy en…", "desde…", "recógeme en…"). */
+export function extractExplicitPickup(text: string): string | null {
+  const trimmed = stripLeadingGreeting(text);
+  for (const re of EXPLICIT_PICKUP_EXTRACTORS) {
+    const m = trimmed.match(re);
+    if (m?.[1]) {
+      const cleaned = cleanPlace(m[1]);
+      if (cleaned) {
+        return cleaned;
+      }
+    }
+  }
+  return null;
 }
 
 function cleanPlace(raw: string): string | null {
@@ -177,6 +256,14 @@ export function parseMobilityIntent(text: string | null): MobilityIntentResult {
         destinationText: both.destinationText,
       };
     }
+    const destinationOnly = extractDestinationOnly(text);
+    if (destinationOnly) {
+      return {
+        isServiceIntent: true,
+        pickupText: null,
+        destinationText: destinationOnly,
+      };
+    }
     const single = extractSinglePlaceFromText(text);
     if (
       single &&
@@ -201,6 +288,15 @@ export function parseMobilityIntent(text: string | null): MobilityIntentResult {
       isServiceIntent: true,
       pickupText: both.pickupText,
       destinationText: both.destinationText,
+    };
+  }
+
+  const destinationOnly = extractDestinationOnly(text);
+  if (destinationOnly) {
+    return {
+      isServiceIntent: true,
+      pickupText: null,
+      destinationText: destinationOnly,
     };
   }
 

@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start -p 3002",
     "lint": "eslint",
-    "test:whatsapp": "node --no-warnings --experimental-transform-types --import ./scripts/test/register-ts-paths.mjs --test \"src/lib/driver-offers/__tests__/*.test.ts\"",
+    "test:whatsapp": "node --no-warnings --experimental-transform-types --import ./scripts/test/register-ts-paths.mjs --test \"src/lib/driver-offers/__tests__/*.test.ts\" \"src/lib/booking/__tests__/*.test.ts\"",
     "test:booking": "npx tsx src/lib/booking-flow.certify.ts",
     "test:intent": "npx tsx src/lib/intent.certify.ts",
     "test:referrals": "npx tsx src/lib/referrals.certify.ts",

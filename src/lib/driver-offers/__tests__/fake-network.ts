@@ -28,7 +28,17 @@ type FakeOptions = {
   failingTables?: string[];
   /** Teléfonos a los que Meta responde error. */
   failingPhones?: string[];
+  /**
+   * Google Places simulado: si el textQuery contiene la clave (minúsculas),
+   * responde ese lugar. Sin coincidencia → sin resultados.
+   */
+  places?: Record<string, FakePlace>;
 };
+
+export type FakePlace = { name: string; address: string; lat: number; lng: number };
+
+/** Llamadas a Google registradas (para comprobar que no se repiten búsquedas). */
+export type GoogleCall = { api: "places" | "routes" | "geocode"; query: string };
 
 function getPath(row: Row, path: string): unknown {
   return path.split(".").reduce<unknown>((value, key) => {
@@ -100,12 +110,14 @@ export function installFakeNetwork(options: FakeOptions) {
   const tables = options.tables;
   const sent: SentWhatsApp[] = [];
   const mutations: Mutation[] = [];
+  const google: GoogleCall[] = [];
   ensureDelegator();
 
   process.env.NEXT_PUBLIC_SUPABASE_URL = FAKE_SUPABASE_URL;
   process.env.SUPABASE_SERVICE_ROLE_KEY = "fake-service-key";
   process.env.WHATSAPP_TOKEN = "fake-token";
   process.env.WHATSAPP_PHONE_NUMBER_ID = "000000";
+  process.env.GOOGLE_MAPS_API_KEY = "fake-google-key-000000";
 
   const json = (status: number, body: unknown) =>
     new Response(status === 204 || body === undefined ? null : JSON.stringify(body), {
@@ -118,6 +130,31 @@ export function installFakeNetwork(options: FakeOptions) {
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     const rawBody = init?.body ? JSON.parse(String(init.body)) : undefined;
+
+    if (url.host === "places.googleapis.com") {
+      const query = String((rawBody as Row | undefined)?.textQuery ?? "");
+      google.push({ api: "places", query });
+      const hits = Object.entries(options.places ?? {})
+        .filter(([key]) => query.toLowerCase().includes(key.toLowerCase()))
+        .map(([key, p]) => ({
+          id: `fake-place-${key}`,
+          displayName: { text: p.name },
+          formattedAddress: p.address,
+          location: { latitude: p.lat, longitude: p.lng },
+          types: ["point_of_interest"],
+        }));
+      return json(200, { places: hits.slice(0, 1) });
+    }
+
+    if (url.host === "routes.googleapis.com") {
+      google.push({ api: "routes", query: "" });
+      return json(200, { routes: [{ distanceMeters: 5155, duration: "831s" }] });
+    }
+
+    if (url.host === "maps.googleapis.com") {
+      google.push({ api: "geocode", query: url.searchParams.get("address") ?? "" });
+      return json(200, { status: "ZERO_RESULTS", results: [] });
+    }
 
     if (url.host === "graph.facebook.com") {
       const payload = rawBody as Row;
@@ -202,6 +239,7 @@ export function installFakeNetwork(options: FakeOptions) {
 
   return {
     sent,
+    google,
     mutations,
     tables,
     /** Deja de simular: cualquier petición posterior falla (nunca sale a la red real). */

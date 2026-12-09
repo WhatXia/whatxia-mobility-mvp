@@ -369,6 +369,36 @@ export const BOT_CMS_CATALOG = [
     "category": "MOBILITY"
   },
   {
+    "code": "P_WELCOME_ASK_DESTINATION",
+    "name": "Welcome and ask destination",
+    "module": "MOBILITY",
+    "body": "¡Hola! Bienvenido a WhatXia. ¿A dónde vamos hoy?",
+    "content_type": "interactive",
+    "source_file": "route-favorites/flow.ts",
+    "source_symbol": "sendPassengerActionMenu",
+    "category": "MOBILITY"
+  },
+  {
+    "code": "P_ASK_WHERE_TO",
+    "name": "Ask destination first",
+    "module": "MOBILITY",
+    "body": "¿A dónde vamos hoy? 🚖",
+    "content_type": "text",
+    "source_file": "booking/flow.ts",
+    "source_symbol": "startBookingFromIntent",
+    "category": "MOBILITY"
+  },
+  {
+    "code": "P_ASK_PICKUP_FOR_DESTINATION",
+    "name": "Ask pickup after destination",
+    "module": "MOBILITY",
+    "body": "¡Perfecto! ¿Desde dónde te recogemos? Puedes compartir tu ubicación actual.",
+    "content_type": "interactive",
+    "source_file": "booking/flow.ts",
+    "source_symbol": "askPickupForKnownDestination",
+    "category": "MOBILITY"
+  },
+  {
     "code": "P_DROPOFF_LOCATION_PROMPT",
     "name": "Dropoff location request",
     "module": "MOBILITY",

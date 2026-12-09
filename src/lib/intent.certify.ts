@@ -1,5 +1,6 @@
 /**
- * Certificación – intención Mobility: un lugar = origen; ambos = cotización.
+ * Certificación – intención Mobility: un lugar = origen (salvo verbo de
+ * desplazamiento: "voy para", "llévame a" → destino); ambos = cotización.
  * Ejecutar: npx tsx src/lib/intent.certify.ts
  */
 export {};
@@ -8,6 +9,7 @@ import {
   extractBothPlaces,
   extractSinglePlaceFromText,
   hasServiceIntent,
+  isGreetingOnly,
   parseMobilityIntent,
   resolvePickupLabelFromText,
   stripLeadingGreeting,
@@ -53,7 +55,37 @@ const cases: Array<{
   {
     text: "Llévame al aeropuerto",
     intent: true,
-    pickup: "aeropuerto",
+    pickup: null,
+    dest: "aeropuerto",
+  },
+  {
+    text: "Voy para Multicentro",
+    intent: true,
+    pickup: null,
+    dest: "Multicentro",
+  },
+  {
+    text: "Hola, quiero ir a la terminal",
+    intent: true,
+    pickup: null,
+    dest: "la terminal",
+  },
+  {
+    text: "Necesito un taxi desde la calle 60 hasta el aeropuerto",
+    intent: true,
+    pickup: "la calle 60",
+    dest: "el aeropuerto",
+  },
+  {
+    text: "Estoy en la 60",
+    intent: true,
+    pickup: "la 60",
+    dest: null,
+  },
+  {
+    text: "Necesito un taxi",
+    intent: true,
+    pickup: null,
     dest: null,
   },
   {
@@ -171,6 +203,13 @@ for (const c of cases) {
 }
 
 assert(hasServiceIntent("Pido un taxi ya"), "hasServiceIntent taxi");
+
+for (const greeting of ["Hola", "Buenas tardes", "Buenos días", "Hola, buenas noches!", "Hola, ¿cómo estás?"]) {
+  assert(isGreetingOnly(greeting), `solo saludo: ${JSON.stringify(greeting)}`);
+}
+for (const notGreeting of ["Hola, necesito un taxi", "Voy para Multicentro", "Holanda", "Necesito un taxi"]) {
+  assert(!isGreetingOnly(notGreeting), `no es solo saludo: ${JSON.stringify(notGreeting)}`);
+}
 assert(
   extractBothPlaces("Estoy en la 60 y voy para Multicentro")?.destinationText ===
     "Multicentro",

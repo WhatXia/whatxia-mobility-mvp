@@ -160,6 +160,13 @@ export function buildFavoritesGreeting(
 export type SendPassengerActionMenuOptions = {
   /** Cuerpo CTA (cancelación / éxito). Evita repetir saludo ¡Hola! al cerrar un flujo. */
   body?: string;
+  /**
+   * Saludo inicial: el texto del pasajero que siga se toma como destino
+   * (sesión WAITING_DROPOFF_TEXT sin origen). Los botones siguen funcionando.
+   */
+  awaitDestination?: boolean;
+  /** Cuerpo cuando no hay favoritos (reemplaza P_HOME_GREETING). */
+  defaultBody?: string;
 };
 
 /**
@@ -207,11 +214,13 @@ export async function sendPassengerActionMenu(
     favorites.length > 0
       ? buildFavoritesGreeting(name, favorites)
       : {
-          body: cmsSync("P_HOME_GREETING", {
-            nombre: name,
-            fav_id: "",
-            fav_name: "",
-          }),
+          body:
+            options?.defaultBody?.trim() ||
+            cmsSync("P_HOME_GREETING", {
+              nombre: name,
+              fav_id: "",
+              fav_name: "",
+            }),
           buttons: fallbackButtons,
         };
 
@@ -220,14 +229,16 @@ export async function sendPassengerActionMenu(
 
   await upsertSession(phone, {
     name: displayName || passenger.name || undefined,
-    state: "IDLE",
+    state: options?.awaitDestination ? "WAITING_DROPOFF_TEXT" : "IDLE",
     pickupNeighborhood: null,
     driverName: null,
     driverDraft: null,
     driverFlowStep: null,
     driverUpdateCategory: null,
     driverUpdateField: null,
-    bookingDraft: null,
+    bookingDraft: options?.awaitDestination
+      ? { originCapture: "label_plus_whatsapp_location" }
+      : null,
   });
 
   await sendButtonsMessage(phone, body, buttons);

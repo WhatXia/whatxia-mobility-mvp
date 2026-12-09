@@ -34,9 +34,11 @@ import {
   BOOKING_BUTTON_IDS,
 } from "@/lib/booking/flow";
 import {
+  isGreetingOnly,
   parseMobilityIntent,
   type MobilityIntentResult,
 } from "@/lib/booking/intent";
+import { cms } from "@/lib/bot-cms/copy";
 import {
   continueDriverRegistration,
   getActiveRegistrationSession,
@@ -248,7 +250,8 @@ function isGreeting(text: string | null): boolean {
     return false;
   }
 
-  return GREETINGS.has(normalizeText(text));
+  // "Hola", "Buenas tardes", "Hola, ¿cómo estás?"… (solo saludo, sin datos del viaje).
+  return GREETINGS.has(normalizeText(text)) || isGreetingOnly(text);
 }
 
 /**
@@ -313,8 +316,12 @@ async function routeDriverModuleEntry(phone: string): Promise<void> {
   console.log("[core-agent] módulo conductor → inscripción", { phone });
 }
 
+/** Saludo: "¡Hola! Bienvenido a WhatXia. ¿A dónde vamos hoy?" y espera el destino. */
 async function sendPassengerWelcomeMenu(phone: string, name: string) {
-  await sendPassengerActionMenu(phone, name);
+  await sendPassengerActionMenu(phone, name, {
+    awaitDestination: true,
+    defaultBody: await cms("P_WELCOME_ASK_DESTINATION"),
+  });
 }
 
 
@@ -339,10 +346,16 @@ async function startPassengerRequest(
     passenger.preferred_name?.trim() ||
     passenger.name?.trim() ||
     name;
-  await startBookingFromIntent(phone, displayName, {
-    pickupText: intent?.pickupText ?? null,
-    destinationText: intent?.destinationText ?? null,
-  });
+  await startBookingFromIntent(
+    phone,
+    displayName,
+    {
+      pickupText: intent?.pickupText ?? null,
+      destinationText: intent?.destinationText ?? null,
+    },
+    // Mensaje escrito sin datos del viaje ("Necesito un taxi") → bienvenida.
+    { welcome: Boolean(intent) },
+  );
 }
 
 export async function handleIncomingMessage(
@@ -1294,6 +1307,26 @@ export async function handleIncomingMessage(
     console.log("[core-agent] sin intención clara", {
       phone: message.phone,
     });
+
+    // Cualquier mensaje inicial de un pasajero abre la solicitud:
+    // misma bienvenida que el saludo ("¿A dónde vamos hoy?").
+    const fallbackSession = await getSession(message.phone);
+    const isDriverContext =
+      Boolean(await findDriverByPhone(message.phone)) ||
+      Boolean(fallbackSession?.state?.startsWith("DRIVER_"));
+    if (!isDriverContext) {
+      const passenger = await ensureIdentityOrPrompt(message.phone, message.name);
+      if (passenger) {
+        await sendPassengerWelcomeMenu(
+          message.phone,
+          passenger.preferred_name?.trim() ||
+            passenger.name?.trim() ||
+            message.name,
+        );
+      }
+      return;
+    }
+
     await sendTextMessage(
       message.phone,
       'Puedes escribir, por ejemplo: "Necesito un servicio en Jordán" o "Estoy en la 60 y voy para Multicentro". También puedes decir Hola para ver el menú.',
