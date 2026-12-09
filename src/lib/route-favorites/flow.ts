@@ -241,6 +241,12 @@ export async function sendPassengerActionMenu(
       : null,
   });
 
+  // Saludo inicial: conversación natural, sin botones; el pasajero escribe el destino.
+  if (options?.awaitDestination) {
+    await sendTextMessage(phone, body);
+    return;
+  }
+
   await sendButtonsMessage(phone, body, buttons);
 }
 

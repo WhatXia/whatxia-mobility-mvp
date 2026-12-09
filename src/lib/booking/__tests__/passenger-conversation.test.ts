@@ -156,7 +156,8 @@ describe("mensaje inicial", () => {
       const replies = await say(greeting);
       assert.equal(replies.length, 1, "un solo mensaje");
       assert.equal(replies[0].body, WELCOME);
-      assert.ok(replies[0].buttonIds.includes("solicitar_servicio"), "conserva el botón Solicitar servicio");
+      assert.equal(replies[0].type, "text", "mensaje de texto");
+      assert.deepEqual(replies[0].buttonIds, [], "sin botones");
       assert.equal(session()?.state, "WAITING_DROPOFF_TEXT");
     });
   }
@@ -256,10 +257,65 @@ describe("confirmación y flujo posterior", () => {
     assert.ok(network.sent.some((m) => m.to === DRIVER.phone && m.buttonIds.some((id) => id.startsWith("aceptar_servicio:"))));
   });
 
-  test("el botón Solicitar servicio del menú sigue funcionando", async () => {
-    await say("Hola");
+  test("el botón Solicitar servicio de otros menús sigue funcionando", async () => {
     const replies = await send({ button: "solicitar_servicio" });
     assert.equal(replies.length, 1);
     assert.match(replies[0].body, /A dónde vamos/);
+  });
+});
+
+describe("caso reportado: pasajero con favorito «Casa» y conversación cerrada hace 1 hora", () => {
+  beforeEach(() => {
+    network.restore();
+    const data = tables();
+    data.route_favorites = [
+      {
+        id: "fav-casa",
+        passenger_id: PASSENGER.id,
+        name: "Casa",
+        pickup_lat: HOME_GPS.lat,
+        pickup_lng: HOME_GPS.lng,
+        pickup_label: "Casa",
+        pickup_place_id: null,
+        dropoff_lat: 4.4466,
+        dropoff_lng: -75.2016,
+        dropoff_label: "Multicentro",
+        dropoff_place_id: null,
+        trip_id: null,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+      },
+    ];
+    data.conversation_tunnels = [
+      {
+        id: "tunnel-1",
+        trip_id: "99999999-9999-9999-9999-999999999999",
+        passenger_phone: PASSENGER.phone,
+        driver_phone: DRIVER.phone,
+        status: "closed",
+        opened_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
+        closes_at: null,
+        closed_at: new Date(Date.now() - 3600_000).toISOString(),
+        created_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
+      },
+    ];
+    network = installFakeNetwork({ tables: data, places: PLACES });
+  });
+
+  test("«Hola» → saludo personalizado sin botones (ni «Solicitar servicio» ni «Casa»)", async () => {
+    const replies = await say("Hola");
+    assert.equal(replies.length, 1);
+    assert.match(replies[0].body, /Carolina/);
+    assert.match(replies[0].body, /A dónde vamos hoy/);
+    assert.equal(replies[0].type, "text");
+    assert.deepEqual(replies[0].buttonIds, []);
+  });
+
+  test("después del saludo, el destino se procesa (no responde «canal no disponible»)", async () => {
+    await say("Hola");
+    const replies = await say("Multicentro");
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0].body, ASK_PICKUP);
+    assert.ok(replies.every((m) => !/canal de comunicación/i.test(m.body)));
   });
 });
