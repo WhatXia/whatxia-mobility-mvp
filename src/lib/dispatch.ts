@@ -56,6 +56,11 @@ import type {
   RouteEstimate,
 } from "@/lib/geo/types";
 import { computeAutomaticEtaRange } from "@/lib/eta-auto";
+import { DRIVER_BUTTON_IDS } from "@/lib/driver-offers/button-ids";
+import {
+  defaultWhatsAppOfferDeps,
+  sendWhatsAppTripOffers,
+} from "@/lib/driver-offers/whatsapp";
 import {
   finalizeFare,
   formatEstimatedFareRangeLine,
@@ -89,16 +94,8 @@ export type TripOfferDetails = {
   route?: RouteEstimate;
   quote?: FareQuote;
 };
-export const DRIVER_BUTTON_IDS = {
-  ACEPTAR: "aceptar_servicio",
-  RECHAZAR: "rechazar_servicio",
-  ETA: "eta",
-  LLEGUE: "llegue",
-  VER_UBICACION: "ver_ubicacion",
-  INICIAR: "iniciar_viaje",
-  NAVEGAR: "navegar_destino",
-  FINALIZAR: "finalizar_viaje",
-} as const;
+// Fuente única de IDs: la oferta (driver-offers/whatsapp) y este parser.
+export { DRIVER_BUTTON_IDS };
 
 /** Compat: botones ETA antiguos aún pueden llegar por mensajes previos. */
 const ETA_OPTIONS = [5, 7, 10] as const;
@@ -709,10 +706,18 @@ async function publishTripOffer(
 
   const audience = await listEligibleDriversForTripOffer(trip, options);
 
-  console.log("[dispatch] oferta disponible para Driver App, sin WhatsApp", {
+  // Despacho por WhatsApp (restaurado tras 4d5edc0): oferta 1:1 a cada
+  // conductor elegible. No depende de WhatXia Driver. La asignación es
+  // atómica en tryAssignTrip: el primero que acepta se queda con el viaje.
+  const result = await sendWhatsAppTripOffers(trip, audience.drivers, defaultWhatsAppOfferDeps());
+
+  console.log("[dispatch] oferta publicada", {
     tripId: trip.id,
     status: trip.status,
     eligibleCount: audience.drivers.length,
+    whatsappEnabled: result.enabled,
+    whatsappSent: result.sent.length,
+    whatsappFailed: result.failed.length,
   });
 }
 
