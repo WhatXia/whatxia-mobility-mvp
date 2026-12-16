@@ -299,6 +299,56 @@ export async function getTrip(tripId: string): Promise<Trip | null> {
   return data ? mapRow(data as TripRow) : null;
 }
 
+/** Viaje activo (ASSIGNED…IN_PROGRESS) del conductor por id. Para recuperar la app. */
+export async function findActiveTripForDriverId(
+  driverId: string,
+): Promise<Trip | null> {
+  const supabase = getSupabase();
+
+  const { data, error } = await supabase
+    .from("trips")
+    .select(TRIP_COLUMNS)
+    .eq("driver_id", driverId)
+    .in("status", ACTIVE_STATUSES)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    console.error("[supabase] error al buscar viaje activo por conductor:", error);
+    throw error;
+  }
+
+  return data ? mapRow(data as TripRow) : null;
+}
+
+/** Viajes COMPLETED del conductor con finished_at en [fromIso, toIso). */
+export async function listCompletedTripsForDriver(
+  driverId: string,
+  options: { fromIso?: string; toIso?: string; limit?: number },
+): Promise<Trip[]> {
+  const supabase = getSupabase();
+
+  let query = supabase
+    .from("trips")
+    .select(TRIP_COLUMNS)
+    .eq("driver_id", driverId)
+    .eq("status", "COMPLETED");
+  if (options.fromIso) query = query.gte("finished_at", options.fromIso);
+  if (options.toIso) query = query.lt("finished_at", options.toIso);
+
+  const { data, error } = await query
+    .order("finished_at", { ascending: false })
+    .limit(options.limit ?? 1000);
+
+  if (error) {
+    console.error("[supabase] error al listar viajes completados:", error);
+    throw error;
+  }
+
+  return ((data ?? []) as TripRow[]).map(mapRow);
+}
+
 async function findActiveTripByDriverPhone(
   driverPhone: string,
 ): Promise<Trip | null> {

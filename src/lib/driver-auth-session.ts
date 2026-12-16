@@ -211,15 +211,79 @@ export async function issueDriverAppSessionToken(
   return token;
 }
 
+/**
+ * Fija la caducidad del token de la app (migración 051).
+ * Si la columna no existe todavía, registra el aviso y no falla el login.
+ */
+export async function setDriverAppTokenExpiry(
+  phone: string,
+  expiresAt: Date,
+): Promise<boolean> {
+  const supabase = getSupabase();
+  const { error } = await supabase
+    .from("driver_auth_sessions")
+    .update({
+      app_token_expires_at: expiresAt.toISOString(),
+      app_token_issued_at: new Date().toISOString(),
+    })
+    .eq("phone", normalizePhone(phone));
+
+  if (error) {
+    console.warn(
+      "[driver-app-session] no se pudo fijar caducidad (¿migración 051 pendiente?):",
+      error.message,
+    );
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Cierra la sesión de la app sin tocar la de WhatsApp.
+ * Si el conductor no tenía sesión de bot, elimina la fila.
+ */
+export async function revokeDriverAppToken(token: string): Promise<boolean> {
+  const supabase = getSupabase();
+  const tokenHash = hashDriverSessionToken(token);
+
+  const { data, error } = await supabase
+    .from("driver_auth_sessions")
+    .select("phone, whatsapp_authenticated")
+    .eq("token_hash", tokenHash)
+    .maybeSingle();
+
+  if (error) {
+    console.error("[driver-app-session] error al leer token (logout):", error);
+    throw error;
+  }
+  if (!data) return false;
+
+  const query = data.whatsapp_authenticated
+    ? supabase
+        .from("driver_auth_sessions")
+        .update({ token_hash: null })
+        .eq("token_hash", tokenHash)
+    : supabase.from("driver_auth_sessions").delete().eq("token_hash", tokenHash);
+
+  const { error: writeError } = await query;
+  if (writeError) {
+    console.error("[driver-app-session] error al revocar token:", writeError);
+    throw writeError;
+  }
+  return true;
+}
+
 async function getDriverAppSessionByToken(
   token: string,
 ): Promise<DriverAuthSession | null> {
   const supabase = getSupabase();
   const tokenHash = hashDriverSessionToken(token);
 
+  // select("*"): tolera que la migración 051 (app_token_expires_at) aún no
+  // esté aplicada. Sin la columna, el token se comporta como antes (sin caducidad).
   const { data, error } = await supabase
     .from("driver_auth_sessions")
-    .select("phone, driver_id, created_at")
+    .select("*")
     .eq("token_hash", tokenHash)
     .maybeSingle();
 
@@ -229,6 +293,12 @@ async function getDriverAppSessionByToken(
   }
 
   if (!data) {
+    return null;
+  }
+
+  const expiresAt = (data as { app_token_expires_at?: string | null })
+    .app_token_expires_at;
+  if (expiresAt && Date.parse(expiresAt) <= Date.now()) {
     return null;
   }
 

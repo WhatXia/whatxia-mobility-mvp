@@ -7,6 +7,7 @@ import { resolveOfferOrigin } from "@/lib/booking/intent";
 import { listEligibleDriversForTripOffer } from "@/lib/dispatch";
 import { findDriverByPhone, type DriverRow } from "@/lib/supabase/drivers";
 import { listSearchingTrips, type Trip } from "@/lib/trips";
+import { haversineMeters, roughUrbanEtaSeconds } from "@/lib/driver-app/geo";
 
 export type DriverServiceCard = {
   trip_id: string;
@@ -20,10 +21,35 @@ export type DriverServiceCard = {
   distance_meters: number | null;
   duration_seconds: number | null;
   created_at: string | null;
+  /** Línea recta desde la última posición del conductor (null sin GPS reciente). */
+  distance_to_pickup_m: number | null;
+  /** Aproximación urbana para la tarjeta de oferta. */
+  eta_to_pickup_seconds: number | null;
 };
 
-function toServiceCard(trip: Trip): DriverServiceCard {
+/** Posición del conductor con menos de 2 min de antigüedad, o null. */
+function freshDriverPoint(driver: DriverRow): { lat: number; lng: number } | null {
+  const row = driver as DriverRow & {
+    last_lat?: number | null;
+    last_lng?: number | null;
+    last_location_at?: string | null;
+  };
+  if (row.last_lat == null || row.last_lng == null || !row.last_location_at) {
+    return null;
+  }
+  const age = Date.now() - Date.parse(row.last_location_at);
+  return Number.isFinite(age) && age <= 2 * 60_000
+    ? { lat: row.last_lat, lng: row.last_lng }
+    : null;
+}
+
+function toServiceCard(trip: Trip, driver: DriverRow): DriverServiceCard {
   const dropoff = trip.dropoffLabel?.trim() ?? "";
+  const here = freshDriverPoint(driver);
+  const toPickup =
+    here && trip.pickupLat != null && trip.pickupLng != null
+      ? haversineMeters(here, { lat: trip.pickupLat, lng: trip.pickupLng })
+      : null;
 
   return {
     trip_id: trip.id,
@@ -37,6 +63,8 @@ function toServiceCard(trip: Trip): DriverServiceCard {
     distance_meters: trip.distanceMeters,
     duration_seconds: trip.durationSeconds,
     created_at: trip.createdAt,
+    distance_to_pickup_m: toPickup,
+    eta_to_pickup_seconds: toPickup != null ? roughUrbanEtaSeconds(toPickup) : null,
   };
 }
 
@@ -63,7 +91,7 @@ export async function listAvailableServicesForDriver(
     });
 
     if (eligible.drivers.some((candidate) => candidate.id === driver.id)) {
-      services.push(toServiceCard(trip));
+      services.push(toServiceCard(trip, driver));
     }
   }
 
