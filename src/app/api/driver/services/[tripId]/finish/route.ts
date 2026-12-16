@@ -4,7 +4,8 @@ import { handleDriverAppFinish } from "@/lib/dispatch";
 
 /**
  * El conductor finaliza el viaje.
- * Reutiliza finishTrip sin modificar la tarifa. No envía WhatsApp al conductor.
+ * Liquida la tarifa final con el mismo Tariff Engine que el canal WhatsApp.
+ * Si la liquidación falla, el viaje sigue IN_PROGRESS y se responde 500.
  */
 export async function POST(
   request: NextRequest,
@@ -30,6 +31,12 @@ export async function POST(
 
     const result = await handleDriverAppFinish(auth.driverId, tripId);
     if (!result.ok) {
+      if (result.httpStatus === 500) {
+        return NextResponse.json(
+          { error: "Final fare error", reason: result.reason },
+          { status: 500 },
+        );
+      }
       const error =
         result.httpStatus === 404
           ? "Not found"
@@ -43,6 +50,8 @@ export async function POST(
       ok: true,
       trip_id: result.trip_id,
       status: result.status,
+      final_fare: result.final_fare,
+      currency: result.currency,
     });
   } catch (error) {
     console.error("[api/driver/services/finish]", error);

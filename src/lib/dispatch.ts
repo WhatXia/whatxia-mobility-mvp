@@ -1452,80 +1452,14 @@ export async function handleDriverFinalizarViaje(
     return;
   }
 
-  // Ciudad operacional decide FARE vs NO_FARE. El Tariff Engine no se invoca en NO_FARE.
-  let fareCity = trip.cityId ? await getCityById(trip.cityId) : null;
-  if (!fareCity && trip.pickupLat != null && trip.pickupLng != null) {
-    fareCity = await resolveCityFromPoint({
-      lat: trip.pickupLat,
-      lng: trip.pickupLng,
-    });
-  }
-  if (!fareCity) {
-    console.error("[dispatch] finalizar sin ciudad operacional", {
-      tripId: trip.id,
-      tripCityId: trip.cityId,
-    });
+  const settlement = await settleTripFare(trip);
+  if (!settlement.ok) {
     await sendTextMessage(driverPhone, await cms("D_FINAL_FARE_ERROR"));
     return;
   }
+  const { completion, finalQuote } = settlement;
 
-  const completion = planTripCompletion(fareCity.slug);
-  const finishedAt = new Date();
-  let finalQuote: Awaited<ReturnType<typeof finalizeFare>> | null = null;
-
-  if (completion.runFinalizeFare) {
-    const startedAt = trip.startedAt
-      ? new Date(trip.startedAt)
-      : finishedAt;
-    const distanceMeters = trip.distanceMeters ?? 0;
-    const durationSeconds =
-      trip.durationSeconds ??
-      Math.max(
-        1,
-        Math.round((finishedAt.getTime() - startedAt.getTime()) / 1000),
-      );
-
-    try {
-      finalQuote = await finalizeFare({
-        citySlug: fareCity.slug,
-        origin:
-          trip.pickupLat != null && trip.pickupLng != null
-            ? {
-                lat: trip.pickupLat,
-                lng: trip.pickupLng,
-                label: trip.pickupLabel ?? trip.pickupNeighborhood,
-              }
-            : undefined,
-        destination:
-          trip.dropoffLat != null && trip.dropoffLng != null
-            ? {
-                lat: trip.dropoffLat,
-                lng: trip.dropoffLng,
-                label: trip.dropoffLabel ?? undefined,
-              }
-            : undefined,
-        distanceMeters,
-        durationSeconds,
-        startedAt,
-        finishedAt,
-        deriveWaitFromSpeed: true,
-      });
-    } catch (error) {
-      console.error("[dispatch] Tariff Engine finalizeFare error:", error);
-      await sendTextMessage(driverPhone, await cms("D_FINAL_FARE_ERROR"));
-      return;
-    }
-  }
-
-  const updated = await finishTrip(trip.id, {
-    finishedAt: finishedAt.toISOString(),
-    ...(completion.persistFinalFare && finalQuote
-      ? {
-          finalFare: finalQuote.amount,
-          waitSeconds: finalQuote.breakdown.waitSecondsUsed,
-        }
-      : {}),
-  });
+  const updated = await finishTrip(trip.id, finishTripPatchFromSettlement(settlement));
 
   if (!updated) {
     await sendTextMessage(driverPhone, await cms("D_FINISH_FAIL"));
@@ -1618,12 +1552,19 @@ async function notifyPassengerTripCompleted(trip: Trip): Promise<void> {
 }
 
 export type DriverAppFinishResult =
-  | { ok: true; trip_id: string; status: Trip["status"] }
-  | { ok: false; httpStatus: 403 | 404 | 409 };
+  | {
+      ok: true;
+      trip_id: string;
+      status: Trip["status"];
+      final_fare: number | null;
+      currency: string | null;
+    }
+  | { ok: false; httpStatus: 403 | 404 | 409 }
+  | { ok: false; httpStatus: 500; reason: "FINAL_FARE_ERROR" };
 
 /**
  * Fin de viaje desde WhatXia Driver.
- * Reutiliza finishTrip (COMPLETED y finished_at) sin escribir final_fare.
+ * Reutiliza finishTrip (COMPLETED, finished_at y final_fare vía settleTripFare).
  * El pasajero recibe el cierre ya existente. No hay WhatsApp al conductor.
  */
 export async function handleDriverAppFinish(
@@ -1641,7 +1582,17 @@ export async function handleDriverAppFinish(
     return { ok: false, httpStatus: 409 };
   }
 
-  const updated = await finishTrip(trip.id);
+  // Misma liquidación que el canal WhatsApp: si la ciudad cobra tarifa
+  // y el Tariff Engine falla, el viaje NO se cierra (sigue IN_PROGRESS).
+  const settlement = await settleTripFare(trip);
+  if (!settlement.ok) {
+    return { ok: false, httpStatus: 500, reason: "FINAL_FARE_ERROR" };
+  }
+
+  const updated = await finishTrip(
+    trip.id,
+    finishTripPatchFromSettlement(settlement),
+  );
   if (!updated) {
     return { ok: false, httpStatus: 409 };
   }
@@ -1652,12 +1603,109 @@ export async function handleDriverAppFinish(
     tripId: updated.id,
     driverId,
     channel: "driver_app",
+    pricingMode: settlement.completion.pricingMode,
     finalFare: updated.finalFare,
+    quotedFare: trip.quotedFare,
   });
 
   return {
     ok: true,
     trip_id: updated.id,
     status: updated.status,
+    final_fare: updated.finalFare ?? null,
+    currency: updated.currency ?? null,
+  };
+}
+
+type FareSettlement =
+  | {
+      ok: true;
+      completion: ReturnType<typeof planTripCompletion>;
+      finalQuote: Awaited<ReturnType<typeof finalizeFare>> | null;
+      finishedAt: Date;
+    }
+  | { ok: false; reason: "NO_CITY" | "TARIFF_ERROR" };
+
+/**
+ * Liquidación final común a WhatsApp y a la app del conductor.
+ * La ciudad operacional decide FARE vs NO_FARE; en NO_FARE no se invoca
+ * el Tariff Engine.
+ */
+async function settleTripFare(trip: Trip): Promise<FareSettlement> {
+  let fareCity = trip.cityId ? await getCityById(trip.cityId) : null;
+  if (!fareCity && trip.pickupLat != null && trip.pickupLng != null) {
+    fareCity = await resolveCityFromPoint({
+      lat: trip.pickupLat,
+      lng: trip.pickupLng,
+    });
+  }
+  if (!fareCity) {
+    console.error("[dispatch] finalizar sin ciudad operacional", {
+      tripId: trip.id,
+      tripCityId: trip.cityId,
+    });
+    return { ok: false, reason: "NO_CITY" };
+  }
+
+  const completion = planTripCompletion(fareCity.slug);
+  const finishedAt = new Date();
+  let finalQuote: Awaited<ReturnType<typeof finalizeFare>> | null = null;
+
+  if (completion.runFinalizeFare) {
+    const startedAt = trip.startedAt ? new Date(trip.startedAt) : finishedAt;
+    const distanceMeters = trip.distanceMeters ?? 0;
+    const durationSeconds =
+      trip.durationSeconds ??
+      Math.max(
+        1,
+        Math.round((finishedAt.getTime() - startedAt.getTime()) / 1000),
+      );
+
+    try {
+      finalQuote = await finalizeFare({
+        citySlug: fareCity.slug,
+        origin:
+          trip.pickupLat != null && trip.pickupLng != null
+            ? {
+                lat: trip.pickupLat,
+                lng: trip.pickupLng,
+                label: trip.pickupLabel ?? trip.pickupNeighborhood,
+              }
+            : undefined,
+        destination:
+          trip.dropoffLat != null && trip.dropoffLng != null
+            ? {
+                lat: trip.dropoffLat,
+                lng: trip.dropoffLng,
+                label: trip.dropoffLabel ?? undefined,
+              }
+            : undefined,
+        distanceMeters,
+        durationSeconds,
+        startedAt,
+        finishedAt,
+        deriveWaitFromSpeed: true,
+      });
+    } catch (error) {
+      console.error("[dispatch] Tariff Engine finalizeFare error:", error);
+      return { ok: false, reason: "TARIFF_ERROR" };
+    }
+  }
+
+  return { ok: true, completion, finalQuote, finishedAt };
+}
+
+function finishTripPatchFromSettlement(
+  settlement: Extract<FareSettlement, { ok: true }>,
+): Parameters<typeof finishTrip>[1] {
+  const { completion, finalQuote, finishedAt } = settlement;
+  return {
+    finishedAt: finishedAt.toISOString(),
+    ...(completion.persistFinalFare && finalQuote
+      ? {
+          finalFare: finalQuote.amount,
+          waitSeconds: finalQuote.breakdown.waitSecondsUsed,
+        }
+      : {}),
   };
 }
