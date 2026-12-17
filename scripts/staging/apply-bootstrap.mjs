@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
-import { loadStagingEnv, root } from "./guard.mjs";
+import { loadStagingEnv, pgConfig, root } from "./guard.mjs";
 
 const env = loadStagingEnv({ need: ["STAGING_DB_URL"] });
 console.log(`Staging: proyecto ${env.ref} (producción ${env.prodRef} bloqueada).`);
@@ -24,16 +24,21 @@ const sql = fs
   // Las migraciones que traen su propio BEGIN/COMMIT cerrarían la transacción global.
   .replace(/^\s*(begin|commit)\s*;\s*$/gim, "-- ($1 retirado: transacción global)");
 
-const client = new pg.Client({
-  connectionString: env.STAGING_DB_URL,
-  ssl: { rejectUnauthorized: false },
-});
+const client = new pg.Client(pgConfig(env));
 await client.connect();
 try {
   const { rows } = await client.query("select to_regclass('public.trips') is not null as exists");
   if (rows[0].exists && !process.argv.includes("--force")) {
     console.log("La base de staging ya tiene el esquema (public.trips existe). Nada que hacer.");
     process.exit(0);
+  }
+  const legacy = await client.query("select to_regclass('public.driver_vehicles') is not null as exists");
+  if (legacy.rows[0].exists) {
+    console.error(
+      "Este es el proyecto whatxia-driver-v1 (tiene tablas heredadas). Usar " +
+        "supabase/staging/driver-v1/10_init_staging.sql (ver docs/driver-app/STAGING_DRIVER_V1.md).",
+    );
+    process.exit(1);
   }
   await client.query("begin");
   await client.query(sql);

@@ -2,7 +2,8 @@
  * Genera supabase/staging/bootstrap.sql: el esquema completo de WhatXia para un
  * proyecto Supabase NUEVO (staging), en el orden en que se aplica.
  *
- *   1. whatxia-mobility-mvp/supabase/migrations   001…048 (bot)
+ *   1. whatxia-mobility-mvp/supabase/migrations   001…046 (bot). 047/048 excluidas:
+ *      solo insertan ciudades de Nariño, no cambian el esquema (decisión 2026-12-16).
  *   2. whatxia-operations-panel/supabase/migrations 001…012 (panel: crea bot_messages)
  *   2b. whatxia-mobility-mvp/supabase/migrations   049… (049 actualiza bot_messages del panel)
  *   3. whatxia-driver/supabase/migrations          (columnas last_* de ubicación)
@@ -21,7 +22,7 @@ const reposArg = process.argv.indexOf("--repos");
 const repos = reposArg > 0 ? path.resolve(process.argv[reposArg + 1]) : path.resolve(root, "..");
 
 const sources = [
-  { label: "whatxia-mobility-mvp", dir: path.join(root, "supabase", "migrations"), only: /^0([0-3]\d|4[0-8])_.*\.sql$/ },
+  { label: "whatxia-mobility-mvp", dir: path.join(root, "supabase", "migrations"), only: /^0([0-3]\d|4[0-6])_.*\.sql$/ },
   { label: "whatxia-operations-panel", dir: path.join(repos, "whatxia-operations-panel", "supabase", "migrations") },
   { label: "whatxia-mobility-mvp", dir: path.join(root, "supabase", "migrations"), only: /^(049|0[5-9]\d|[1-9]\d\d)_.*\.sql$/ },
   { label: "whatxia-driver", dir: path.join(repos, "whatxia-driver", "supabase", "migrations") },

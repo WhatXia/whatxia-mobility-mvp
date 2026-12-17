@@ -106,3 +106,9 @@ export async function rest(env, method, pathAndQuery, body, prefer = "return=rep
   if (!res.ok) throw new Error(`${method} ${pathAndQuery}: ${res.status} ${text}`);
   return text ? JSON.parse(text) : null;
 }
+
+/** Configuración de `pg` para STAGING_DB_URL (TLS salvo sslmode=disable, solo para simulación local). */
+export function pgConfig(env) {
+  const local = /sslmode=disable/.test(env.STAGING_DB_URL);
+  return { connectionString: env.STAGING_DB_URL, ssl: local ? false : { rejectUnauthorized: false } };
+}
