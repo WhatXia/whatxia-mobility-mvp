@@ -33,6 +33,7 @@
     "date-holidays": "^3.33.0",
     "eslint": "^9",
     "eslint-config-next": "16.2.10",
+    "pg": "^8.23.1",
     "typescript": "^5"
   }
 }

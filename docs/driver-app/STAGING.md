@@ -6,6 +6,33 @@ Staging es un entorno separado de producción. Usa:
 
 Nada de esta guía toca producción.
 
+## 0. Ruta automática (recomendada)
+
+1. Crea un proyecto Supabase nuevo (`whatxia-staging`) y un token de Vercel con vencimiento corto.
+2. Copia `.env.staging.example` a `.env.staging.local`, que está ignorado por Git, y rellénalo. Los valores no salen de tu equipo salvo hacia Supabase y Vercel de staging.
+3. Ejecuta los scripts en este orden. Cada uno se niega a correr si detecta una URL, una llave o una base de producción.
+
+```powershell
+node scripts/staging/apply-bootstrap.mjs
+```
+```powershell
+node scripts/staging/deploy-preview.mjs
+```
+```powershell
+node scripts/staging/verify-staging.mjs
+```
+
+Qué hace cada uno:
+- `apply-bootstrap.mjs` crea el esquema y los datos de prueba en una sola transacción.
+- `deploy-preview.mjs` usa un proyecto Vercel **aparte**, `whatxia-mobility-staging`, que no hereda variables de producción. Solo carga variables de Preview, sube el último commit y fija el alias `whatxia-driver-staging.vercel.app`.
+- `verify-staging.mjs` hace una prueba de humo: confirma que el backend se declara staging y recorre un servicio completo.
+
+Después, en `whatxia-driver-v1`:
+- `node scripts/prepare-staging-apk.mjs` verifica la URL y corre las pruebas de la app;
+- `eas build --profile staging --platform android` compila la APK.
+
+Las secciones siguientes explican lo mismo paso a paso, por si se prefiere hacerlo a mano.
+
 ## 1. Crear la base de staging
 
 1. Crea un proyecto Supabase nuevo, por ejemplo `whatxia-staging`, en la misma región que producción.
