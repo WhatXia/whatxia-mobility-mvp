@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import styles from "@/app/ops/ops.module.css";
+import { isTestPanelEnabled } from "@/lib/test-panel/guard";
 
 export default async function OpsLayout({
   children,
@@ -32,6 +33,7 @@ export default async function OpsLayout({
           <Link href="/ops/referrals">Referidos</Link>
           <Link href="/ops/marketing/programas/pioneros">Pioneros</Link>
           <Link href="/ops/sistema">Sistema</Link>
+          {isTestPanelEnabled() ? <Link href="/ops/pruebas">Pruebas (staging)</Link> : null}
           <Link href="/login">Cuenta</Link>
         </nav>
       </div>
