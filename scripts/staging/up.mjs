@@ -1,5 +1,6 @@
 /**
  * Staging de punta a punta, deteniéndose en el primer fallo:
+ *   0. connect           (claves desde Supabase CLI y Vercel CLI → .env.staging.local)
  *   1. apply-driver-v1   (preflight + inicialización; se salta si ya está inicializado)
  *   2. deploy-preview    (proyecto Vercel separado, solo Preview)
  *   3. verify-staging    (prueba de humo del ciclo completo)
@@ -10,11 +11,10 @@
  */
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import pg from "pg";
-import { loadStagingEnv, pgConfig, root } from "./guard.mjs";
+import { root } from "./guard.mjs";
 
-const env = loadStagingEnv({ need: ["STAGING_DB_URL", "STAGING_SUPABASE_ANON_KEY", "VERCEL_TOKEN"] });
 const app = path.resolve(root, "..", "whatxia-driver-v1");
+const script = (name) => path.join(root, "scripts", "staging", name);
 
 function step(label, cmd, args, cwd = root) {
   console.log(`\n=== ${label}`);
@@ -25,15 +25,10 @@ function step(label, cmd, args, cwd = root) {
   }
 }
 
-const client = new pg.Client(pgConfig(env));
-await client.connect();
-const initialized = (await client.query("select to_regclass('staging_meta.bootstrap_runs') is not null as ok")).rows[0].ok;
-await client.end();
-
-if (initialized) console.log("Base de staging ya inicializada: se omite apply-driver-v1.");
-else step("Base de staging", process.execPath, [path.join(root, "scripts", "staging", "apply-driver-v1.mjs")]);
-step("Vercel Preview", process.execPath, [path.join(root, "scripts", "staging", "deploy-preview.mjs")]);
-step("Prueba de humo", process.execPath, [path.join(root, "scripts", "staging", "verify-staging.mjs")]);
+step("Credenciales desde las CLI", process.execPath, [script("connect.mjs")]);
+step("Base de staging", process.execPath, [script("apply-driver-v1.mjs")]);
+step("Vercel Preview", process.execPath, [script("deploy-preview.mjs")]);
+step("Prueba de humo", process.execPath, [script("verify-staging.mjs")]);
 step("Preparar APK", process.execPath, [path.join(app, "scripts", "prepare-staging-apk.mjs")], app);
 if (process.argv.includes("--apk")) {
   step("Compilar APK (EAS)", "eas", ["build", "--profile", "staging", "--platform", "android", "--non-interactive", "--no-wait"], app);

@@ -89,7 +89,11 @@ check("la oferta llega al conductor", (offers.json?.services ?? []).some((s) => 
 const t = (a) => `/api/driver/services/${trip.id}/${a}`;
 check("aceptar", (await call("POST", t("accept"), token)).status === 200);
 const route = await call("GET", `${t("route")}?lat=${here.lat}&lng=${here.lng}`, token);
-check("ruta hacia el pasajero", route.status === 200, `${route.json?.points?.length ?? 0} puntos`);
+if (route.status === 502 && !env.STAGING_GOOGLE_MAPS_API_KEY) {
+  console.log("⚠ ruta hacia el pasajero — sin llave de Google en staging: la app dibuja línea recta");
+} else {
+  check("ruta hacia el pasajero", route.status === 200, `${route.json?.points?.length ?? 0} puntos`);
+}
 check("llegué", (await call("POST", t("arrived"), token)).status === 200);
 check("iniciar", (await call("POST", t("start"), token)).status === 200);
 const fin = await call("POST", t("finish"), token);

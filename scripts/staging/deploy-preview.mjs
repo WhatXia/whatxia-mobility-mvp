@@ -91,7 +91,8 @@ const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "whatxia-staging-"));
 const tar = path.join(dir, "..", `${path.basename(dir)}.tar`);
 execFileSync("git", ["archive", "--format=tar", "-o", tar, "HEAD"], { cwd: root });
-execFileSync("tar", ["-xf", tar, "-C", dir]);
+// Rutas relativas: el tar de Git Bash interpreta "C:" como host remoto.
+execFileSync("tar", ["-xf", path.basename(tar), "-C", path.basename(dir)], { cwd: path.dirname(dir) });
 fs.rmSync(tar);
 for (const f of fs.readdirSync(dir)) {
   if (/^\.env(?!\.example$|\.staging\.example$)/.test(f)) throw new Error(`BLOQUEADO: ${f} en el commit.`);
@@ -112,7 +113,7 @@ const cliArgs = (args) => [
   ...(env.VERCEL_SCOPE ? ["--scope", env.VERCEL_SCOPE] : []),
 ];
 const npx = process.platform === "win32" ? "npx.cmd" : "npx";
-const deploy = spawnSync(npx, cliArgs(["deploy", "--yes", "--meta", `commit=${commit}`]), {
+const deploy = spawnSync(npx, cliArgs(["deploy", "--yes", "--environment", "preview", "--meta", `commit=${commit}`]), {
   cwd: dir,
   encoding: "utf8",
   shell: process.platform === "win32",
@@ -132,7 +133,11 @@ const aliasRun = spawnSync(npx, cliArgs(["alias", "set", url, alias]), {
 });
 const stableUrl = aliasRun.status === 0 ? `https://${alias}` : url;
 if (aliasRun.status !== 0) console.warn(`No se pudo reservar ${alias}; se usa la URL del deploy.`);
-fs.rmSync(dir, { recursive: true, force: true });
+try {
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+} catch {
+  console.warn(`Aviso: no se pudo borrar la carpeta temporal ${dir}.`);
+}
 
 Object.assign(local, { project, previewUrl: url, stagingUrl: stableUrl, commit, branch, deployedAt: new Date().toISOString() });
 fs.writeFileSync(localFile, JSON.stringify(local, null, 2));
