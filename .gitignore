@@ -48,3 +48,4 @@ supabase/staging/*.local.json
 supabase/staging/950_staging_seed.sql
 supabase/staging/bootstrap.sql
 supabase/staging/driver-v1/
+supabase/.temp/
