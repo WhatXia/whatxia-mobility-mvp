@@ -37,11 +37,18 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     let base = null;
 
+    // Subrutas de Next sin "exports" ESM (next/server → next/server.js).
+    if (specifier === "next/server") {
+      return nextResolve("next/server.js", context);
+    }
+
     if (specifier.startsWith("@/")) {
       base = path.join(srcRoot, specifier.slice(2));
     } else if (
       (specifier.startsWith("./") || specifier.startsWith("../")) &&
-      context.parentURL?.startsWith("file:")
+      context.parentURL?.startsWith("file:") &&
+      // Solo código propio: los require() CJS de node_modules se resuelven solos.
+      !fileURLToPath(context.parentURL).includes(`${path.sep}node_modules${path.sep}`)
     ) {
       base = path.resolve(
         path.dirname(fileURLToPath(context.parentURL)),

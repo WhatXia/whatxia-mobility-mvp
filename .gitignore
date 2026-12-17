@@ -40,3 +40,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Staging: credenciales y datos de prueba locales
+.env.staging.local
+supabase/staging/*.local.json
+supabase/staging/950_staging_seed.sql
+supabase/staging/bootstrap.sql

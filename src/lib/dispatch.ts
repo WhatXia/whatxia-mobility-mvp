@@ -798,6 +798,16 @@ async function loadAcceptContext(
     return { ok: false, reason: "DRIVER_NOT_AVAILABLE" };
   }
 
+  // Excluido de este viaje (canceló antes o rechazó en la app): no puede tomarlo.
+  const excluded = await listExcludedDriverIdsForTrip(trip.id);
+  if (excluded.includes(driver.id)) {
+    console.warn("[dispatch] accept rejected: driver excluded from trip", {
+      tripId: trip.id,
+      driverId: driver.id,
+    });
+    return { ok: false, reason: "DRIVER_NOT_ELIGIBLE" };
+  }
+
   const originCity = trip.cityId ? await getCityById(trip.cityId) : null;
   const driverCity = driver.city_id ? await getCityById(driver.city_id) : null;
   if (
@@ -1031,6 +1041,10 @@ export async function handleDriverAppAccept(
   if (!committed.passengerNotified || !committed.etaTrip) {
     return { ok: false, reason: "ETA_NOT_SAVED" };
   }
+
+  // Código de seguridad: solo con TRIP_PICKUP_CODE=on y solo canal app.
+  const { issuePickupCode } = await import("@/lib/driver-app/pickup-code");
+  await issuePickupCode(committed.assigned);
 
   return {
     ok: true,
@@ -1328,7 +1342,13 @@ export async function handleDriverIniciarViaje(
 
 export type DriverAppStartResult =
   | { ok: true; trip_id: string; status: Trip["status"] }
-  | { ok: false; httpStatus: 403 | 404 | 409 };
+  | { ok: false; httpStatus: 403 | 404 | 409 }
+  | {
+      ok: false;
+      httpStatus: 422 | 423;
+      reason: "CODE_REQUIRED" | "CODE_INVALID" | "CODE_LOCKED";
+      attempts_left: number;
+    };
 
 /**
  * Inicio de viaje desde WhatXia Driver.
@@ -1339,6 +1359,7 @@ export type DriverAppStartResult =
 export async function handleDriverAppStart(
   driverId: string,
   tripId: string,
+  pickupCode?: unknown,
 ): Promise<DriverAppStartResult> {
   const trip = await getTrip(tripId);
   if (!trip) {
@@ -1349,6 +1370,17 @@ export async function handleDriverAppStart(
   }
   if (trip.status !== "DRIVER_ARRIVED") {
     return { ok: false, httpStatus: 409 };
+  }
+
+  const { verifyPickupCode } = await import("@/lib/driver-app/pickup-code");
+  const codeCheck = await verifyPickupCode(trip.id, pickupCode);
+  if (!codeCheck.ok) {
+    return {
+      ok: false,
+      httpStatus: codeCheck.reason === "CODE_LOCKED" ? 423 : 422,
+      reason: codeCheck.reason,
+      attempts_left: codeCheck.attemptsLeft,
+    };
   }
 
   const updated = await startTrip(trip.id);

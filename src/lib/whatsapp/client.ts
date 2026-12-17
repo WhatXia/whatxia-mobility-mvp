@@ -17,7 +17,20 @@ function getConfig() {
   return { token, phoneNumberId, apiVersion };
 }
 
+/**
+ * Staging sin número de Meta: WHATSAPP_DRY_RUN=on registra el mensaje en el
+ * log en lugar de enviarlo. Nunca activar en producción.
+ */
+function isWhatsAppDryRun(): boolean {
+  return (process.env.WHATSAPP_DRY_RUN ?? "off").trim().toLowerCase() === "on";
+}
+
 async function sendMessage(payload: Record<string, unknown>) {
+  if (isWhatsAppDryRun()) {
+    console.log("[whatsapp:dry-run]", JSON.stringify(payload));
+    return { messages: [{ id: `wamid.dryrun.${Date.now()}` }] };
+  }
+
   const { token, phoneNumberId, apiVersion } = getConfig();
 
   const response = await fetch(
