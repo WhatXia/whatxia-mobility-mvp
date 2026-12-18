@@ -1,5 +1,11 @@
 import { notFound } from "next/navigation";
-import { isTestPanelEnabled, isTestPanelOperator, TEST_PASSENGER_PHONES } from "@/lib/test-panel/guard";
+import { isGoogleMapsServerKeyConfigured } from "@/lib/geo/config";
+import {
+  isTestPanelEnabled,
+  isTestPanelOperator,
+  TEST_PASSENGER_PHONES,
+  testPanelMapsBrowserKey,
+} from "@/lib/test-panel/guard";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { IBAGUE_TEST_PLACES } from "@/lib/test-panel/places";
 import { PruebasDashboard } from "@/app/ops/pruebas/pruebas-dashboard";
@@ -16,5 +22,12 @@ export default async function OpsPruebasPage() {
     data: { user },
   } = await supabase.auth.getUser();
   if (!isTestPanelOperator(user)) notFound();
-  return <PruebasDashboard places={[...IBAGUE_TEST_PLACES]} phones={[...TEST_PASSENGER_PHONES]} />;
+  return (
+    <PruebasDashboard
+      places={[...IBAGUE_TEST_PLACES]}
+      phones={[...TEST_PASSENGER_PHONES]}
+      mapsKey={testPanelMapsBrowserKey()}
+      routesConfigured={isGoogleMapsServerKeyConfigured()}
+    />
+  );
 }

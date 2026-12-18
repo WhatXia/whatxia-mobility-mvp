@@ -9,12 +9,25 @@ function envNumber(name: string, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+/** Falta configuración (llave): reintentar la petición no sirve. */
+export class GoogleMapsConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GoogleMapsConfigError";
+  }
+}
+
 export function getGoogleMapsApiKey(): string {
   const key = process.env.GOOGLE_MAPS_API_KEY?.trim();
   if (!key) {
-    throw new Error("Falta GOOGLE_MAPS_API_KEY en el entorno.");
+    throw new GoogleMapsConfigError("Falta GOOGLE_MAPS_API_KEY en el entorno.");
   }
   return key;
+}
+
+/** Hay llave de servidor (Routes / Places). No revela el valor. */
+export function isGoogleMapsServerKeyConfigured(): boolean {
+  return Boolean(process.env.GOOGLE_MAPS_API_KEY?.trim());
 }
 
 /**
@@ -58,7 +71,7 @@ export function resolveGoogleMapsKeyEnvSource(): {
   };
 }
 
-/** Log temporal: solo primeros/últimos 6 chars. Nunca la clave completa. */
+/** Log de diagnóstico: solo presencia y longitud, nunca fragmentos de la clave. */
 export function logGoogleMapsApiKeyRuntimeProbe(context: string): void {
   const raw = process.env.GOOGLE_MAPS_API_KEY;
   const key = raw?.trim() ?? "";
@@ -70,10 +83,6 @@ export function logGoogleMapsApiKeyRuntimeProbe(context: string): void {
     emptyAfterTrim: key.length === 0,
     length: key.length,
     hadLeadingOrTrailingWhitespace: Boolean(raw && raw !== raw.trim()),
-    // Pedido explícito: primeros 6 + últimos 6
-    prefix6: key.length >= 6 ? key.slice(0, 6) : key,
-    suffix6: key.length >= 6 ? key.slice(-6) : key,
-    masked: key.length >= 12 ? `${key.slice(0, 6)}…${key.slice(-6)}` : "(corta)",
     envSource: envSource.source,
     NODE_ENV: envSource.nodeEnv,
     VERCEL: process.env.VERCEL ?? null,

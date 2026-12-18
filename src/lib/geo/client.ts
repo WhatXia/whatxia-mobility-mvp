@@ -1,5 +1,6 @@
 import {
   getGoogleMapsApiKey,
+  GoogleMapsConfigError,
   GOOGLE_FETCH_TIMEOUT_MS,
 } from "@/lib/geo/config";
 
@@ -76,9 +77,6 @@ export async function fetchGoogleJson<T>(
         statusText: response.statusText,
         url: url.replace(/key=[^&]+/gi, "key=REDACTED"),
         hasApiKeyHeader: Boolean(headers["X-Goog-Api-Key"]),
-        apiKeyPrefix: headers["X-Goog-Api-Key"]
-          ? `${String(headers["X-Goog-Api-Key"]).slice(0, 8)}…(len=${String(headers["X-Goog-Api-Key"]).length})`
-          : null,
         body: text,
       });
       throw new GoogleMapsError(
@@ -119,6 +117,9 @@ export async function fetchGoogleJsonWithRetry<T>(
   try {
     return await fetchGoogleJson<T>(url, options);
   } catch (error) {
+    if (error instanceof GoogleMapsConfigError) {
+      throw error;
+    }
     const status =
       error instanceof GoogleMapsError ? error.status : undefined;
     if (status !== undefined && status < 500 && status !== 429) {

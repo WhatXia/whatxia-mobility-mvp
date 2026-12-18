@@ -118,10 +118,7 @@ export async function searchPlacesWithGoogle(
   try {
     const key = getGoogleMapsApiKey();
     keyLoaded = Boolean(key);
-    keyMasked =
-      key.length >= 12
-        ? `${key.slice(0, 6)}…${key.slice(-6)} (len=${key.length})`
-        : `(len=${key.length})`;
+    keyMasked = `(len=${key.length})`;
   } catch {
     keyLoaded = false;
     keyMasked = null;

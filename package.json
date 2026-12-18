@@ -18,7 +18,8 @@
     "test:multicity": "npx tsx src/lib/multicity.certify.ts",
     "test:sistema": "npx tsx src/lib/bot-operational-status/decision.certify.ts",
     "test:driver-app": "node --no-warnings --experimental-transform-types --import ./scripts/test/register-ts-paths.mjs --test \"src/lib/driver-app/__tests__/*.test.ts\" \"src/lib/driver-offers/__tests__/driver-app-finish.test.ts\"",
-    "test:test-panel": "node --no-warnings --experimental-transform-types --import ./scripts/test/register-ts-paths.mjs --test \"src/lib/test-panel/__tests__/*.test.ts\""
+    "test:test-panel": "node --no-warnings --experimental-transform-types --import ./scripts/test/register-ts-paths.mjs --test \"src/lib/test-panel/__tests__/*.test.ts\"",
+    "test:geo": "node --no-warnings --experimental-transform-types --import ./scripts/test/register-ts-paths.mjs --test \"src/lib/geo/__tests__/*.test.ts\""
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.3",

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import styles from "@/app/ops/ops.module.css";
 import {
   cancelServiceAction,
@@ -9,10 +9,13 @@ import {
   quoteAction,
   statusAction,
 } from "@/app/ops/pruebas/actions";
+import { TestPanelMap } from "@/app/ops/pruebas/test-panel-map";
+import type { PolylinePoint } from "@/lib/geo/polyline";
+import { nextPickTarget, parsePoint, routePath, type PickTarget } from "@/lib/test-panel/map-picker";
 import type { TestPlace } from "@/lib/test-panel/places";
 import type { DriverSummary, QuoteResult, ServiceStatus, TripRow } from "@/lib/test-panel/service";
 
-type Props = { places: TestPlace[]; phones: string[] };
+type Props = { places: TestPlace[]; phones: string[]; mapsKey: string | null; routesConfigured: boolean };
 type PointState = { placeId: string; lat: string; lng: string };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -73,7 +76,7 @@ function DriverLine({ d }: { d: DriverSummary }) {
   );
 }
 
-export function PruebasDashboard({ places, phones }: Props) {
+export function PruebasDashboard({ places, phones, mapsKey, routesConfigured }: Props) {
   const [pending, startTransition] = useTransition();
   const [pickup, setPickup] = useState<PointState>({ placeId: places[1].id, lat: String(places[1].lat), lng: String(places[1].lng) });
   const [dropoff, setDropoff] = useState<PointState>({ placeId: places[2].id, lat: String(places[2].lat), lng: String(places[2].lng) });
@@ -86,6 +89,23 @@ export function PruebasDashboard({ places, phones }: Props) {
   const [selected, setSelected] = useState<string | null>(null);
   const [status, setStatus] = useState<ServiceStatus | null>(null);
   const [history, setHistory] = useState<TripRow[]>([]);
+  const [pickTarget, setPickTarget] = useState<PickTarget>("pickup");
+
+  // Cambiar un punto invalida la tarifa y la ruta calculadas.
+  const changePickup = useCallback((v: PointState) => { setPickup(v); setQuote(null); }, []);
+  const changeDropoff = useCallback((v: PointState) => { setDropoff(v); setQuote(null); }, []);
+  const onMapPick = useCallback((target: PickTarget, p: PolylinePoint) => {
+    const v = { placeId: "custom", lat: String(p.lat), lng: String(p.lng) };
+    if (target === "pickup") changePickup(v);
+    else changeDropoff(v);
+    setPickTarget(nextPickTarget(target));
+  }, [changePickup, changeDropoff]);
+  const pickupPoint = useMemo(() => parsePoint(pickup.lat, pickup.lng), [pickup.lat, pickup.lng]);
+  const dropoffPoint = useMemo(() => parsePoint(dropoff.lat, dropoff.lng), [dropoff.lat, dropoff.lng]);
+  const path = useMemo(
+    () => routePath(pickupPoint, dropoffPoint, quote?.ok ? quote.route : null),
+    [pickupPoint, dropoffPoint, quote],
+  );
 
   const input = () => {
     const name = (p: PointState) => places.find((x) => x.id === p.placeId)?.name ?? `Punto ${p.lat}, ${p.lng}`;
@@ -167,8 +187,34 @@ export function PruebasDashboard({ places, phones }: Props) {
       </p>
 
       <div className={styles.formCard}>
-        <PointPicker label="Origen" places={places} value={pickup} onChange={setPickup} />
-        <PointPicker label="Destino" places={places} value={dropoff} onChange={setDropoff} />
+        <fieldset className={styles.fieldset}>
+          <legend className={styles.legend}>Mapa</legend>
+          {mapsKey ? (
+            <>
+              <div className={styles.formActions}>
+                <span className={styles.fieldHint}>Clic en el mapa fija el:</span>
+                <button className={pickTarget === "pickup" ? styles.searchBtn : styles.actionBtn} onClick={() => setPickTarget("pickup")}>A · Origen</button>
+                <button className={pickTarget === "dropoff" ? styles.searchBtn : styles.actionBtn} onClick={() => setPickTarget("dropoff")}>B · Destino</button>
+              </div>
+              <TestPanelMap apiKey={mapsKey} pickup={pickupPoint} dropoff={dropoffPoint} path={path} target={pickTarget} onPick={onMapPick} />
+              <p className={styles.fieldHint}>
+                Arrastra A o B para ajustar. Línea azul: ruta de Google Routes API. Línea gris: recta aproximada (aún sin calcular).
+              </p>
+            </>
+          ) : (
+            <p className={styles.fieldHint}>
+              Mapa no configurado: falta GOOGLE_MAPS_BROWSER_API_KEY (llave de navegador restringida por referente). Usa los puntos o
+              coordenadas manuales.
+            </p>
+          )}
+          {!routesConfigured ? (
+            <p className={styles.fieldHint}>
+              ⚠ Sin GOOGLE_MAPS_API_KEY en el servidor: la distancia y la duración no se calculan con Routes API; ingrésalas manualmente.
+            </p>
+          ) : null}
+        </fieldset>
+        <PointPicker label="Origen (A)" places={places} value={pickup} onChange={changePickup} />
+        <PointPicker label="Destino (B)" places={places} value={dropoff} onChange={changeDropoff} />
         <fieldset className={styles.fieldset}>
           <legend className={styles.legend}>Pasajero de prueba</legend>
           <select className={styles.searchInput} value={phone} onChange={(e) => setPhone(e.target.value)}>

@@ -1,5 +1,8 @@
 import { fetchGoogleJsonWithRetry, GoogleMapsError } from "@/lib/geo/client";
-import { isMapboxExperimentalEnabled } from "@/lib/geo/config";
+import {
+  GoogleMapsConfigError,
+  isMapboxExperimentalEnabled,
+} from "@/lib/geo/config";
 import { estimateRouteWithMapbox } from "@/lib/geo/mapbox-directions";
 import type { GeoPoint, RouteEstimate } from "@/lib/geo/types";
 
@@ -77,6 +80,13 @@ async function computeRoutes(
   return mapRoute(data);
 }
 
+function isRequestRejected(error: unknown): boolean {
+  return (
+    error instanceof GoogleMapsError &&
+    (error.status === 400 || error.status === 401 || error.status === 403)
+  );
+}
+
 /**
  * Camino Google (producción). TRAFFIC_AWARE y fallback UNAWARE.
  */
@@ -87,6 +97,11 @@ export async function estimateRouteWithGoogle(
   try {
     return await computeRoutes(origin, destination, "TRAFFIC_AWARE");
   } catch (error) {
+    // Sin llave, llave rechazada o API no habilitada: el reintento UNAWARE
+    // fallaría igual y solo suma latencia y cobro.
+    if (error instanceof GoogleMapsConfigError || isRequestRejected(error)) {
+      throw error;
+    }
     console.warn("[geo:routes] TRAFFIC_AWARE falló, reintento UNAWARE", {
       reason: error instanceof Error ? error.message : String(error),
     });

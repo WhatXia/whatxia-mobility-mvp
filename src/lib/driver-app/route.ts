@@ -7,6 +7,7 @@
  * de etapa y como máximo cada 60 s.
  */
 
+import { decodePolyline } from "@/lib/geo/polyline";
 import { estimateRoute } from "@/lib/geo/routes";
 import { getTrip } from "@/lib/trips";
 import { isValidCoordinate } from "./geo";
@@ -27,34 +28,7 @@ export type DriverRouteResult =
       reason: "BAD_ORIGIN" | "FORBIDDEN" | "TRIP_NOT_FOUND" | "NO_TARGET" | "ROUTE_UNAVAILABLE";
     };
 
-/** Decodificador del formato "encoded polyline" de Google (precisión 1e5). */
-export function decodePolyline(encoded: string): RoutePoint[] {
-  const points: RoutePoint[] = [];
-  let index = 0;
-  let lat = 0;
-  let lng = 0;
-  const next = (): number | null => {
-    let result = 0;
-    let shift = 0;
-    let byte: number;
-    do {
-      if (index >= encoded.length) return null;
-      byte = encoded.charCodeAt(index++) - 63;
-      result |= (byte & 0x1f) << shift;
-      shift += 5;
-    } while (byte >= 0x20);
-    return result & 1 ? ~(result >> 1) : result >> 1;
-  };
-  while (index < encoded.length) {
-    const dLat = next();
-    const dLng = next();
-    if (dLat == null || dLng == null) break;
-    lat += dLat;
-    lng += dLng;
-    points.push({ lat: lat / 1e5, lng: lng / 1e5 });
-  }
-  return points;
-}
+export { decodePolyline };
 
 export async function getDriverRoute(
   driverId: string,

@@ -54,3 +54,18 @@ export const TEST_PANEL_ROLE = "test_panel_operator";
 export function isTestPanelOperator(user: { app_metadata?: Record<string, unknown> | null } | null | undefined): boolean {
   return user?.app_metadata?.whatxia_role === TEST_PANEL_ROLE;
 }
+
+/**
+ * Llave de Google Maps JavaScript para el mapa del panel (se envía al
+ * navegador). Debe ser una llave PROPIA del navegador, restringida por
+ * referente HTTP y a "Maps JavaScript API": si coincide con la llave del
+ * servidor (GOOGLE_MAPS_API_KEY, sin restricción de referente) se rechaza para
+ * no exponerla. Fuera de staging nunca se entrega.
+ */
+export function testPanelMapsBrowserKey(env: EnvLike = process.env): string | null {
+  if (!isTestPanelEnabled(env)) return null;
+  const key = env.GOOGLE_MAPS_BROWSER_API_KEY?.trim();
+  if (!key) return null;
+  if (key === env.GOOGLE_MAPS_API_KEY?.trim()) return null;
+  return key;
+}
