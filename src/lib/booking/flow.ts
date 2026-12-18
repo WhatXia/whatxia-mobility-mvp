@@ -23,7 +23,11 @@ import {
   estimateFare,
   tariffQuoteToFareQuote,
 } from "@/lib/tariff";
-import { formatCopSymbol, ESTIMATED_FARE_RANGE_MARGIN_COP } from "@/lib/tariff/present-estimate";
+import {
+  formatCopSymbol,
+  formatFareComponentsForPassenger,
+  ESTIMATED_FARE_RANGE_MARGIN_COP,
+} from "@/lib/tariff/present-estimate";
 import { offerTripToDrivers } from "@/lib/dispatch";
 import { computeAutomaticEtaRange } from "@/lib/eta-auto";
 import {
@@ -1391,6 +1395,18 @@ async function buildAndSendQuote(
     dropoff: placeLabel(draft.dropoff!),
     min: formatCopSymbol(quote.amount),
     max: formatCopSymbol(quote.amount + ESTIMATED_FARE_RANGE_MARGIN_COP),
+    // Desglose del motor tarifario: disponible para la plantilla del CMS.
+    components: formatFareComponentsForPassenger({
+      flagDrop: quote.breakdown.flagDrop,
+      distanceValue: quote.breakdown.distanceComponent,
+      waitValue: quote.breakdown.waitComponent,
+      minimumApplied: quote.breakdown.minimumApplied,
+      officialFare: quote.breakdown.officialFare,
+      surchargeNight: quote.breakdown.surchargeNight,
+      surchargeSundayHoliday: quote.breakdown.surchargeSundayHoliday,
+      surchargeAirport: quote.breakdown.surchargeAirport,
+      surchargePlatform: quote.breakdown.surchargeWhatxia,
+    }),
   });
 
   await sendQuoteConfirmButtons(phone, body);

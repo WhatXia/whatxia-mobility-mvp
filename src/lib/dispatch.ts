@@ -61,10 +61,12 @@ import {
   defaultWhatsAppOfferDeps,
   sendWhatsAppTripOffers,
 } from "@/lib/driver-offers/whatsapp";
+import { formatEstimatedFareRangeLine } from "@/lib/tariff";
 import {
-  finalizeFare,
-  formatEstimatedFareRangeLine,
-} from "@/lib/tariff";
+  quoteRecordPatch,
+  settleFareWithMeter,
+  type FareSettlementRecord,
+} from "@/lib/tariff/trip-fare";
 import { formatCopSymbol } from "@/lib/tariff/present-estimate";
 import {
   getCityById,
@@ -483,6 +485,7 @@ export async function offerTripToDrivers(
           ? {
               quotedFare: details.quote.amount,
               currency: details.quote.currency,
+              quoteRecord: quoteRecordPatch(details.quote),
             }
           : {}),
       }
@@ -1653,7 +1656,8 @@ type FareSettlement =
   | {
       ok: true;
       completion: ReturnType<typeof planTripCompletion>;
-      finalQuote: Awaited<ReturnType<typeof finalizeFare>> | null;
+      finalQuote: FareSettlementRecord["quote"] | null;
+      record: FareSettlementRecord | null;
       finishedAt: Date;
     }
   | { ok: false; reason: "NO_CITY" | "TARIFF_ERROR" };
@@ -1681,21 +1685,21 @@ async function settleTripFare(trip: Trip): Promise<FareSettlement> {
 
   const completion = planTripCompletion(fareCity.slug);
   const finishedAt = new Date();
-  let finalQuote: Awaited<ReturnType<typeof finalizeFare>> | null = null;
+  let record: FareSettlementRecord | null = null;
 
   if (completion.runFinalizeFare) {
     const startedAt = trip.startedAt ? new Date(trip.startedAt) : finishedAt;
-    const distanceMeters = trip.distanceMeters ?? 0;
-    const durationSeconds =
-      trip.durationSeconds ??
-      Math.max(
-        1,
-        Math.round((finishedAt.getTime() - startedAt.getTime()) / 1000),
-      );
-
     try {
-      finalQuote = await finalizeFare({
+      // Mismo motor que la cotización, con la distancia y la espera medidas
+      // por el taxímetro GPS (o la estimada si el viaje no tiene GPS).
+      record = await settleFareWithMeter({
+        tripId: trip.id,
+        cityId: fareCity.id,
         citySlug: fareCity.slug,
+        startedAt,
+        finishedAt,
+        estimatedDistanceMeters: trip.distanceMeters,
+        quotedFare: trip.quotedFare,
         origin:
           trip.pickupLat != null && trip.pickupLng != null
             ? {
@@ -1712,11 +1716,6 @@ async function settleTripFare(trip: Trip): Promise<FareSettlement> {
                 label: trip.dropoffLabel ?? undefined,
               }
             : undefined,
-        distanceMeters,
-        durationSeconds,
-        startedAt,
-        finishedAt,
-        deriveWaitFromSpeed: true,
       });
     } catch (error) {
       console.error("[dispatch] Tariff Engine finalizeFare error:", error);
@@ -1724,19 +1723,20 @@ async function settleTripFare(trip: Trip): Promise<FareSettlement> {
     }
   }
 
-  return { ok: true, completion, finalQuote, finishedAt };
+  return { ok: true, completion, finalQuote: record?.quote ?? null, record, finishedAt };
 }
 
 function finishTripPatchFromSettlement(
   settlement: Extract<FareSettlement, { ok: true }>,
 ): Parameters<typeof finishTrip>[1] {
-  const { completion, finalQuote, finishedAt } = settlement;
+  const { completion, finalQuote, record, finishedAt } = settlement;
   return {
     finishedAt: finishedAt.toISOString(),
     ...(completion.persistFinalFare && finalQuote
       ? {
           finalFare: finalQuote.amount,
           waitSeconds: finalQuote.breakdown.waitSecondsUsed,
+          record: record?.patch,
         }
       : {}),
   };

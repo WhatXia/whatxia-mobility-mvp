@@ -50,7 +50,7 @@ const RULES: FareRules = {
 const short = calculateFareWithRules(
   { distanceMeters: 800, durationSeconds: 120 },
   RULES,
-  { at: new Date("2026-07-21T10:00:00") },
+  { at: new Date("2026-07-21T10:00:00-05:00") },
 );
 assert(short.breakdown.officialFare === 6600, "800 m: oficial 6600");
 assert(short.breakdown.surchargeWhatxia === 0, "estimado: WhatXia 0 (MVP)");
@@ -61,7 +61,7 @@ assert(
   calculateFareWithRules(
     { distanceMeters: 1600, durationSeconds: 120 },
     RULES,
-    { at: new Date("2026-07-21T10:00:00") },
+    { at: new Date("2026-07-21T10:00:00-05:00") },
   ).amount === 6600,
   "1.600 m estimado: 6600",
 );
@@ -69,7 +69,7 @@ assert(
 const d1680 = calculateFareWithRules(
   { distanceMeters: 1680, durationSeconds: 120 },
   RULES,
-  { at: new Date("2026-07-21T10:00:00"), waitSeconds: 0 },
+  { at: new Date("2026-07-21T10:00:00-05:00"), waitSeconds: 0 },
 );
 assert(d1680.amount === 6690, "1.680 m estimado: 6690");
 assert(roundTariffToHundred(d1680.amount) === 6700, "1.680 m: mostrar 6700");
@@ -77,7 +77,7 @@ assert(roundTariffToHundred(d1680.amount) === 6700, "1.680 m: mostrar 6700");
 const d2000 = calculateFareWithRules(
   { distanceMeters: 2000, durationSeconds: 120 },
   RULES,
-  { at: new Date("2026-07-21T10:00:00"), waitSeconds: 0 },
+  { at: new Date("2026-07-21T10:00:00-05:00"), waitSeconds: 0 },
 );
 assert(d2000.amount === 7050, "2.000 m estimado: 7050");
 
@@ -89,37 +89,38 @@ assert(
   calculateFareWithRules(
     { distanceMeters: 3200, durationSeconds: 300 },
     RULES,
-    { at: new Date("2026-07-21T10:00:00"), waitSeconds: 0 },
+    { at: new Date("2026-07-21T10:00:00-05:00"), waitSeconds: 0 },
   ).amount === 8400,
   "3.200 m estimado: 8400",
 );
 
+// V1: la espera nunca supera la duración del viaje (antes 80 s en 60 s).
 const withWait = calculateFareWithRules(
-  { distanceMeters: 1000, durationSeconds: 60 },
+  { distanceMeters: 1000, durationSeconds: 600 },
   RULES,
-  { at: new Date("2026-07-21T10:00:00"), waitSeconds: 80 },
+  { at: new Date("2026-07-21T10:00:00-05:00"), waitSeconds: 80 },
 );
 assert(withWait.breakdown.waitComponent === 180, "Espera 80s → 180");
 
 assert(
-  isNightTime(new Date("2026-07-21T19:00:00"), RULES),
+  isNightTime(new Date("2026-07-21T19:00:00-05:00"), RULES),
   "19:00 es nocturno",
 );
 assert(
-  !isNightTime(new Date("2026-07-21T06:00:00"), RULES),
+  !isNightTime(new Date("2026-07-21T06:00:00-05:00"), RULES),
   "06:00 no es nocturno",
 );
 
 const night = calculateFareWithRules(
   { distanceMeters: 500, durationSeconds: 60 },
   RULES,
-  { at: new Date("2026-07-21T21:30:00") },
+  { at: new Date("2026-07-21T21:30:00-05:00") },
 );
 assert(night.breakdown.surchargeNight === 1000, "Recargo nocturno 1000");
 assert(night.amount === 7600, "Corto nocturno estimado 6600+1000");
 
 assert(
-  isSundayOrHoliday(new Date("2026-07-19T12:00:00"), RULES),
+  isSundayOrHoliday(new Date("2026-07-19T12:00:00-05:00"), RULES),
   "Domingo detectado",
 );
 
@@ -127,7 +128,7 @@ const airport = calculateFareWithRules(
   { distanceMeters: 500, durationSeconds: 60 },
   RULES,
   {
-    at: new Date("2026-07-21T10:00:00"),
+    at: new Date("2026-07-21T10:00:00-05:00"),
     dropoffLabel: "Aeropuerto Alfonso Bonilla",
   },
 );
@@ -168,7 +169,7 @@ const finalShort = calculateTariff({
   durationSeconds: 120,
   waitSeconds: 0,
   waitSource: "none",
-  at: new Date("2026-07-21T10:00:00"),
+  at: new Date("2026-07-21T10:00:00-05:00"),
   isPublicHoliday: false,
   provider: "certify",
 });

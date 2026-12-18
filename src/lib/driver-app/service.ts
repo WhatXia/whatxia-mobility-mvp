@@ -4,6 +4,7 @@
  */
 
 import { getSupabase } from "@/lib/supabase/client";
+import { recordTripMeterPoint } from "@/lib/tariff/trip-fare";
 import {
   markDriverAvailable,
   markDriverUnavailable,
@@ -124,7 +125,18 @@ export async function updateDriverAppLocation(
     console.error("[driver-app] error al guardar ubicación:", error);
     throw error;
   }
-  return { ok: true, stored: (data?.length ?? 0) > 0 };
+  const stored = (data?.length ?? 0) > 0;
+  if (stored) {
+    // Taxímetro GPS del viaje en curso (si hay uno). No bloquea la respuesta
+    // ante errores: recordTripMeterPoint nunca lanza.
+    await recordTripMeterPoint(driverId, {
+      lat: input.lat as number,
+      lng: input.lng as number,
+      at: recordedAt,
+      accuracyM: accuracy,
+    });
+  }
+  return { ok: true, stored };
 }
 
 export type EarningsSummary = {

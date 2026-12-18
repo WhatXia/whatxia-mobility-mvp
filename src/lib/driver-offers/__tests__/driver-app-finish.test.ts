@@ -117,6 +117,17 @@ function tables(trip: Row, withFareRules = true): Record<string, Row[]> {
     trips: [trip],
     fare_rules: withFareRules ? [IBAGUE_FARE_RULES] : [],
     holidays: [],
+    platform_commission_rules: [
+      {
+        id: "com-1",
+        city_id: IBAGUE_ID,
+        active: true,
+        version_label: "IBG-COM-TEST",
+        rate: 0.08,
+        valid_from: "2000-01-01T00:00:00Z",
+        valid_to: null,
+      },
+    ],
   };
 }
 
@@ -147,6 +158,55 @@ describe("handleDriverAppFinish", () => {
 
     const driver = network.tables.drivers[0];
     assert.equal(driver.is_available, true, "el conductor queda disponible");
+  });
+
+  test("Liquida con el taxímetro GPS y guarda versión, desglose, diferencia y comisión", async () => {
+    // Medido: 5.400 m y 120 s de espera. Fixture: 4.500 + ⌊5400/90⌋×100 + ⌊120/60⌋×100 = 10.700.
+    const trip = tripRow({
+      meter_points: 30,
+      meter_rejected_points: 1,
+      meter_distance_meters: 5400,
+      meter_wait_seconds: 120,
+      meter_moving_seconds: 780,
+      meter_last_lat: 4.4466,
+      meter_last_lng: -75.2016,
+      meter_last_at: new Date().toISOString(),
+    });
+    network = installFakeNetwork({ tables: tables(trip) });
+    const { handleDriverAppFinish } = await import("@/lib/dispatch");
+
+    const result = await handleDriverAppFinish(DRIVER.id, TRIP_ID);
+
+    assert.equal(result.ok, true);
+    const stored = network.tables.trips[0];
+    assert.equal(stored.final_fare, 10700);
+    assert.equal(stored.wait_seconds, 120);
+    assert.equal(stored.final_fare_rule_id, "fr-1");
+    assert.equal(stored.fare_difference, 10700 - 12500);
+    assert.equal(stored.commission_rate, 0.08);
+    assert.equal(stored.commission_amount, 856);
+    assert.equal(stored.driver_net_amount, 10700 - 856);
+    const breakdown = stored.final_breakdown as Record<string, unknown> & { measured: { source: string; distanceMeters: number } };
+    assert.equal(breakdown.measured.source, "gps_meter");
+    assert.equal(breakdown.measured.distanceMeters, 5400);
+    assert.equal(breakdown.distanceUnits, 60);
+    assert.equal(breakdown.waitUnits, 2);
+    assert.equal(breakdown.total, 10700);
+  });
+
+  test("Sin taxímetro GPS: liquida con la distancia cotizada, sin espera inventada", async () => {
+    network = installFakeNetwork({ tables: tables(tripRow()) });
+    const { handleDriverAppFinish } = await import("@/lib/dispatch");
+
+    await handleDriverAppFinish(DRIVER.id, TRIP_ID);
+
+    const stored = network.tables.trips[0];
+    const breakdown = stored.final_breakdown as { measured: { source: string; distanceMeters: number; waitSeconds: number } };
+    assert.equal(breakdown.measured.source, "estimate_fallback");
+    assert.equal(breakdown.measured.distanceMeters, 5155);
+    assert.equal(breakdown.measured.waitSeconds, 0);
+    // 4.500 + ⌊5155/90⌋×100 = 10.200
+    assert.equal(stored.final_fare, 10200);
   });
 
   test("Ciudad NO_FARE (Pasto): completa sin final_fare", async () => {

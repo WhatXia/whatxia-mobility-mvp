@@ -30,10 +30,21 @@ function assert(condition: boolean, message: string) {
   console.log(`OK: ${message}`);
 }
 
-/** Fixture Ibagué v2: mínima 6600, WhatXia 800, tick 80 m × $90. */
+/**
+ * Fixture Ibagué v2 (versión "legacy", la que precede a IBG-2026-V1):
+ * mínima 6600 cubre 1.600 m, tick 80 m × $90 por exceso (ceil), sin redondeo
+ * final, plataforma 800 solo al liquidar. Reglas V1: __tests__/engine-v1.test.ts.
+ */
 const fixtureRow: FareRulesDbRow = {
   id: "certify-row",
   currency: "COP",
+  version_label: "legacy",
+  valid_from: "2000-01-01T00:00:00Z",
+  valid_to: null,
+  distance_unit_rounding: "ceil",
+  wait_unit_rounding: "floor",
+  final_rounding_mode: "none",
+  platform_fee_on_estimate: false,
   flag_drop: 4500,
   minimum_fare: 6600,
   min_distance_meters: 1600,
@@ -67,7 +78,7 @@ assert(
   "MVP: recargo llamada off en estimado",
 );
 
-const weekday10 = new Date("2026-07-21T10:00:00");
+const weekday10 = new Date("2026-07-21T10:00:00-05:00");
 
 function quoteAt(
   distanceMeters: number,
@@ -131,24 +142,24 @@ assert(
   "formatTariffCop muestra redondeado",
 );
 
-assert(isNightTime(new Date("2026-07-21T19:00:00"), cfg), "19:00 nocturno");
-assert(!isNightTime(new Date("2026-07-21T06:00:00"), cfg), "06:00 no nocturno");
+assert(isNightTime(new Date("2026-07-21T19:00:00-05:00"), cfg), "19:00 nocturno");
+assert(!isNightTime(new Date("2026-07-21T06:00:00-05:00"), cfg), "06:00 no nocturno");
 
 assert(
-  appliesSundayHolidaySurcharge(new Date("2026-07-19T12:00:00"), false),
+  appliesSundayHolidaySurcharge(new Date("2026-07-19T12:00:00-05:00"), false),
   "Domingo aplica (sin festivo)",
 );
 assert(
-  appliesSundayHolidaySurcharge(new Date("2026-01-01T12:00:00"), true),
+  appliesSundayHolidaySurcharge(new Date("2026-01-01T12:00:00-05:00"), true),
   "Festivo (jueves) aplica vía flag holidays",
 );
 assert(
-  appliesSundayHolidaySurcharge(new Date("2026-07-21T12:00:00"), false) ===
+  appliesSundayHolidaySurcharge(new Date("2026-07-21T12:00:00-05:00"), false) ===
     false,
   "Martes no festivo no aplica",
 );
 assert(
-  isSundayOrPublicHoliday(new Date("2026-12-25T10:00:00"), true),
+  isSundayOrPublicHoliday(new Date("2026-12-25T10:00:00-05:00"), true),
   "Helper domingo|festivo",
 );
 
@@ -159,7 +170,7 @@ const sunday = calculateTariff({
   durationSeconds: 60,
   waitSeconds: 0,
   waitSource: "none",
-  at: new Date("2026-07-19T12:00:00"),
+  at: new Date("2026-07-19T12:00:00-05:00"),
   isPublicHoliday: false,
   provider: "certify",
 });
@@ -173,7 +184,7 @@ const holidayWeekday = calculateTariff({
   durationSeconds: 60,
   waitSeconds: 0,
   waitSource: "none",
-  at: new Date("2026-01-01T12:00:00"),
+  at: new Date("2026-01-01T12:00:00-05:00"),
   isPublicHoliday: true,
   provider: "certify",
 });
@@ -193,7 +204,7 @@ const sundayHoliday = calculateTariff({
   durationSeconds: 60,
   waitSeconds: 0,
   waitSource: "none",
-  at: new Date("2026-07-19T12:00:00"),
+  at: new Date("2026-07-19T12:00:00-05:00"),
   isPublicHoliday: true,
   provider: "certify",
 });

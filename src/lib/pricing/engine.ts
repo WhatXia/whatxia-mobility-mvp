@@ -30,6 +30,11 @@ function fareRulesToCityConfig(
     cityName: citySlug,
     countryCode: "CO",
     currency: "COP",
+    versionId: null,
+    versionLabel: "legacy-rules",
+    validFrom: null,
+    validTo: null,
+    timeZone: "America/Bogota",
     flagDrop: rules.flagDrop,
     minimumFare: rules.minimumFare,
     minDistanceMeters: rules.minDistanceMeters,
@@ -55,6 +60,13 @@ function fareRulesToCityConfig(
       centerLng: rules.airportCenterLng,
       radiusMeters: rules.airportRadiusMeters,
     },
+    // FareRules es la forma legacy: se calcula con las reglas legacy (exceso
+    // sobre minDistanceMeters con ceil, sin redondeo final).
+    rounding: { distanceUnits: "ceil", waitUnits: "floor", finalUnit: 100, finalMode: "none" },
+    surchargeTimeRule: "trip_start",
+    surchargeStacking: "sum",
+    platformFeeOnEstimate: false,
+    pendingConfirmation: [],
   };
 }
 
@@ -115,10 +127,10 @@ export async function calculateFare(
       "calculateFare: no se pudo resolver la ciudad (citySlug o pickup).",
     );
   }
-  const config = await loadCityTariffConfig(citySlug);
-  const waitSeconds = context.waitSeconds ?? 0;
   const at = context.at ?? new Date();
-  const holiday = await isPublicHoliday(config.countryCode, at);
+  const config = await loadCityTariffConfig(citySlug, at);
+  const waitSeconds = context.waitSeconds ?? 0;
+  const holiday = await isPublicHoliday(config.countryCode, at, config.timeZone);
 
   const quote = calculateTariff({
     kind: "estimated",

@@ -1,6 +1,7 @@
 import { getSupabase } from "@/lib/supabase/client";
 import { listEnabledCities, resolveCityFromPoint } from "@/lib/city/context";
 import { operationalTripCity } from "@/lib/city/corridors";
+import { METER_START_PATCH } from "@/lib/tariff/trip-fare";
 
 export type TripStatus =
   | "SEARCHING"
@@ -96,6 +97,8 @@ export type CreateTripGeoInput = {
   durationSeconds?: number | null;
   quotedFare?: number | null;
   currency?: string;
+  /** Versión tarifaria y desglose de la cotización (motor tarifario V1). */
+  quoteRecord?: Record<string, unknown>;
 };
 
 const ACTIVE_STATUSES: TripStatus[] = [
@@ -254,6 +257,7 @@ export async function createTrip(
               ? {
                   quoted_fare: geo.quotedFare,
                   currency: geo.currency ?? "COP",
+                  ...(geo.quoteRecord ?? {}),
                 }
               : {}),
           }
@@ -573,6 +577,8 @@ export async function startTrip(tripId: string): Promise<Trip | null> {
       status: "IN_PROGRESS",
       started_at: now,
       updated_at: now,
+      // Taxímetro GPS en cero: lo avanzan los puntos de la app del conductor.
+      ...METER_START_PATCH,
     })
     .eq("id", tripId)
     .eq("status", "DRIVER_ARRIVED")
@@ -598,19 +604,19 @@ export type FinishTripFareInput = {
   finalFare?: number;
   waitSeconds?: number;
   finishedAt?: string;
+  /** Registro de liquidación (versión, desglose, diferencia, comisión). */
+  record?: Record<string, unknown>;
 };
 
 /** Campos tarifarios a persistir al completar. NO_FARE → objeto vacío. */
-export function finishTripFarePatch(input?: FinishTripFareInput): {
-  final_fare?: number;
-  wait_seconds?: number;
-} {
+export function finishTripFarePatch(input?: FinishTripFareInput): Record<string, unknown> {
   if (typeof input?.finalFare !== "number") {
     return {};
   }
   return {
     final_fare: input.finalFare,
     wait_seconds: input.waitSeconds ?? 0,
+    ...(input.record ?? {}),
   };
 }
 

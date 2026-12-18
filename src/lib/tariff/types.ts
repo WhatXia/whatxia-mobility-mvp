@@ -1,6 +1,7 @@
 /**
- * Tariff Engine v1 — tipos públicos.
+ * Tariff Engine V1 — tipos públicos.
  * Mobility no calcula tarifas; solo consume estos contratos.
+ * Cotización y liquidación usan la misma función (calculateTariff).
  */
 
 export type TariffKind = "estimated" | "final";
@@ -11,56 +12,55 @@ export type GeoRef = {
   label?: string;
 };
 
-/** Parámetros tarifarios de una ciudad (sin lógica). */
+export type UnitRounding = "floor" | "ceil";
+export type FinalRoundingMode = "half_up" | "up" | "down" | "none";
+/** Momento que decide los recargos por hora/día. */
+export type SurchargeTimeRule = "trip_start" | "any_overlap";
+/** Nocturno + dominical/festivo el mismo servicio: sumar o tomar el mayor. */
+export type SurchargeStacking = "sum" | "max";
+
+/** Parámetros de UNA versión tarifaria de una ciudad (sin lógica). */
 export type CityTariffConfig = {
   citySlug: string;
   cityName: string;
   /** ISO country (cities.country_code) — para lookup en public.holidays. */
   countryCode: string;
   currency: "COP";
-  /** Banderazo / bajada de bandera. */
+  /** Versión (fare_rules.id). null = configuración construida en memoria (pruebas). */
+  versionId: string | null;
+  versionLabel: string;
+  validFrom: string | null;
+  validTo: string | null;
+  /** Zona horaria de los recargos por hora/día (IANA). */
+  timeZone: string;
+  /** Banderazo. */
   flagDrop: number;
-  /** Carrera mínima oficial. */
+  /** Carrera mínima: piso del valor del taxímetro. */
   minimumFare: number;
-  /** Metros incluidos en el banderazo. */
+  /** @deprecated Modelo anterior (mínima + excedente). No se usa en V1. */
   minDistanceMeters: number;
-  /** Cada N metros adicionales. */
+  /** Cada N metros recorridos (caída de distancia). */
   incrementMeters: number;
-  /** Valor por cada incremento de distancia. */
   incrementAmount: number;
-  /**
-   * Cobro por tiempo de recorrido (0 = ciudad no cobra tiempo de marcha).
-   * Unidad en segundos; amount por unidad completa.
-   */
+  /** Cobro por tiempo en movimiento (0 = la ciudad no lo cobra). */
   timeUnitSeconds: number;
   timeAmount: number;
-  /** Unidad de espera (segundos) y valor por unidad. */
+  /** Caída de espera: cada N segundos detenido. */
   waitUnitSeconds: number;
   waitAmount: number;
-  /**
-   * Umbral de velocidad media (km/h) bajo el cual se estima espera.
-   * Preparado para cálculo automático; taxímetro puede sobrescribir waitSeconds.
-   */
+  /** Bajo esta velocidad (km/h) un intervalo GPS cuenta como espera. */
   waitSpeedThresholdKmh: number;
   surcharges: {
     night: number;
     sundayHoliday: number;
     airport: number;
-    /** Recargo de plataforma WhatXia. */
+    /** Servicio por plataforma (concepto oficial, distinto de la comisión). */
     platform: number;
   };
+  /** Ventana nocturna [start, end) en horas locales; start > end cruza medianoche. */
   nightStartHour: number;
-  /**
-   * Hora de fin exclusiva (0–23), leída de fare_rules.
-   * Ventana [nightStartHour, nightEndHour) en horas locales;
-   * si start > end, cruza medianoche.
-   * Ej. fin 05:59:59 → nightEndHour = 6.
-   */
   nightEndHour: number;
-  /**
-   * @deprecated No usar. Festivos viven en public.holidays.
-   * Se mantiene vacío por compat de tipos legados.
-   */
+  /** @deprecated Festivos viven en public.holidays. */
   holidayDates?: string[];
   airport: {
     keywords: string[];
@@ -68,30 +68,65 @@ export type CityTariffConfig = {
     centerLng: number | null;
     radiusMeters: number | null;
   };
+  rounding: {
+    distanceUnits: UnitRounding;
+    waitUnits: UnitRounding;
+    /** Múltiplo del valor final cobrado (p. ej. 100). */
+    finalUnit: number;
+    finalMode: FinalRoundingMode;
+  };
+  surchargeTimeRule: SurchargeTimeRule;
+  surchargeStacking: SurchargeStacking;
+  /** Incluir el servicio por plataforma en la cotización. */
+  platformFeeOnEstimate: boolean;
+  /** Reglas de la versión pendientes de confirmación normativa. */
+  pendingConfirmation: string[];
 };
 
 export type TariffBreakdown = {
+  /** Versión tarifaria aplicada. */
+  tariffVersionId: string | null;
+  tariffVersionLabel: string;
+  timeZone: string;
+  /** Hora local de inicio usada para recargos (ISO sin zona, p. ej. 2026-12-18T20:15). */
+  localStart: string;
+  localEnd: string | null;
   flagDrop: number;
+  distanceUnits: number;
   distanceValue: number;
+  timeUnits: number;
   timeValue: number;
+  waitUnits: number;
   waitValue: number;
+  /** Segundos de espera usados en el cálculo. */
+  waitSecondsUsed: number;
+  /** Segundos en movimiento (duración − espera): base del cobro por tiempo. */
+  movingSecondsUsed: number;
+  waitSource: "provided" | "speed_heuristic" | "none";
+  /** Banderazo + distancia + tiempo + espera. */
+  officialRaw: number;
+  minimumFare: number;
+  /** max(officialRaw, minimumFare). */
+  officialFare: number;
+  minimumApplied: boolean;
   surchargeNight: number;
   surchargeSundayHoliday: number;
   surchargeAirport: number;
+  /** Servicio por plataforma. */
   surchargePlatform: number;
-  officialRaw: number;
-  officialFare: number;
-  minimumApplied: boolean;
+  /** Suma exacta antes del redondeo final. */
+  totalExact: number;
+  roundingAdjustment: number;
+  /** Valor cobrado (redondeado según la versión). */
   total: number;
-  /** Segundos de espera usados en el cálculo. */
-  waitSecondsUsed: number;
-  /** Cómo se obtuvo la espera. */
-  waitSource: "provided" | "speed_heuristic" | "none";
+  isPublicHoliday: boolean;
+  pendingConfirmation: string[];
 };
 
 export type TariffQuote = {
   kind: TariffKind;
   citySlug: string;
+  /** Valor cobrado / cotizado (= breakdown.total). */
   amount: number;
   currency: "COP";
   distanceMeters: number;
@@ -111,10 +146,7 @@ export type EstimateFareInput = {
   durationSeconds: number;
   /** Momento de cotización (default: ahora). */
   at?: Date;
-  /**
-   * Espera conocida (p. ej. taxímetro). Si se omite, en estimado = 0
-   * (la heurística de velocidad solo aplica a tarifa final por defecto).
-   */
+  /** Espera conocida; en cotización normalmente 0. */
   waitSeconds?: number;
 };
 
@@ -128,12 +160,12 @@ export type FinalizeFareInput = {
   durationSeconds: number;
   startedAt: Date;
   finishedAt: Date;
-  /**
-   * Espera medida (taxímetro / telemetría).
-   * Si se omite, el motor puede derivarla por velocidad media.
-   */
+  /** Espera medida (taxímetro GPS). */
   waitSeconds?: number;
-  /** Si true (default), deriva espera cuando no viene waitSeconds. */
+  /**
+   * Si true deriva la espera por velocidad media cuando no viene waitSeconds.
+   * V1: false por defecto (evita cobrar espera estimada sobre distancia estimada).
+   */
   deriveWaitFromSpeed?: boolean;
 };
 
@@ -142,4 +174,21 @@ export type TariffProvider = {
   readonly id: string;
   estimate(input: EstimateFareInput, config: CityTariffConfig): Promise<TariffQuote>;
   finalize(input: FinalizeFareInput, config: CityTariffConfig): Promise<TariffQuote>;
+};
+
+/** Comisión comercial WhatXia (independiente de la tarifa oficial). */
+export type CommissionRule = {
+  id: string | null;
+  versionLabel: string;
+  rate: number;
+  base: "final_charged";
+};
+
+export type CommissionResult = {
+  ruleId: string | null;
+  versionLabel: string;
+  rate: number;
+  base: number;
+  amount: number;
+  driverNet: number;
 };

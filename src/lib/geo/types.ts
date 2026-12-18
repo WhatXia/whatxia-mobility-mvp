@@ -49,6 +49,13 @@ export type FareQuote = {
     /** @deprecated alias officialRaw */
     raw: number;
   };
+  /** Trazabilidad del motor tarifario V1 (versión y desglose completo). */
+  tariff?: {
+    versionId: string | null;
+    versionLabel: string;
+    breakdown: unknown;
+    quotedAt: string;
+  };
 };
 
 export type BookingDraft = {

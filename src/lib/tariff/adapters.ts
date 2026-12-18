@@ -27,5 +27,11 @@ export function tariffQuoteToFareQuote(quote: TariffQuote): FareQuote {
       timeComponent: b.waitValue,
       raw: b.officialRaw,
     },
+    tariff: {
+      versionId: b.tariffVersionId,
+      versionLabel: b.tariffVersionLabel,
+      breakdown: b,
+      quotedAt: new Date().toISOString(),
+    },
   };
 }
