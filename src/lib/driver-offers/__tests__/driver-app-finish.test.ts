@@ -136,6 +136,7 @@ let network: ReturnType<typeof installFakeNetwork> | null = null;
 afterEach(() => {
   network?.restore();
   network = null;
+  delete process.env.TARIFF_GPS_METER;
 });
 
 describe("handleDriverAppFinish", () => {
@@ -160,7 +161,25 @@ describe("handleDriverAppFinish", () => {
     assert.equal(driver.is_available, true, "el conductor queda disponible");
   });
 
+  test("Por defecto (taxímetro GPS apagado) liquida como siempre: ruta estimada, aunque haya puntos GPS", async () => {
+    const trip = tripRow({ meter_points: 30, meter_distance_meters: 9000, meter_wait_seconds: 600, meter_moving_seconds: 780 });
+    network = installFakeNetwork({ tables: tables(trip) });
+    const { handleDriverAppFinish } = await import("@/lib/dispatch");
+
+    const result = await handleDriverAppFinish(DRIVER.id, TRIP_ID);
+
+    assert.equal(result.ok, true);
+    const stored = network.tables.trips[0];
+    const breakdown = stored.final_breakdown as { measured: { source: string; distanceMeters: number; durationSeconds: number } };
+    assert.equal(breakdown.measured.source, "route_estimate");
+    assert.equal(breakdown.measured.distanceMeters, 5155);
+    assert.equal(breakdown.measured.durationSeconds, 831, "duración estimada de la ruta, como antes");
+    // 4.500 + ⌊5155/90⌋×100 = 10.200 (sin la distancia ni la espera del GPS)
+    assert.equal(stored.final_fare, 10200);
+  });
+
   test("Liquida con el taxímetro GPS y guarda versión, desglose, diferencia y comisión", async () => {
+    process.env.TARIFF_GPS_METER = "on";
     // Medido: 5.400 m y 120 s de espera. Fixture: 4.500 + ⌊5400/90⌋×100 + ⌊120/60⌋×100 = 10.700.
     const trip = tripRow({
       meter_points: 30,
@@ -195,6 +214,7 @@ describe("handleDriverAppFinish", () => {
   });
 
   test("Sin taxímetro GPS: liquida con la distancia cotizada, sin espera inventada", async () => {
+    process.env.TARIFF_GPS_METER = "on";
     network = installFakeNetwork({ tables: tables(tripRow()) });
     const { handleDriverAppFinish } = await import("@/lib/dispatch");
 

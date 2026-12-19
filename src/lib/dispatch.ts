@@ -1707,6 +1707,7 @@ async function settleTripFare(trip: Trip): Promise<FareSettlement> {
         startedAt,
         finishedAt,
         estimatedDistanceMeters: trip.distanceMeters,
+        estimatedDurationSeconds: trip.durationSeconds,
         quotedFare: trip.quotedFare,
         origin:
           trip.pickupLat != null && trip.pickupLng != null

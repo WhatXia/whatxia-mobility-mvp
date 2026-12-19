@@ -126,7 +126,7 @@ export async function loadTripMeter(tripId: string): Promise<MeterState> {
 }
 
 export type MeasuredTrip = {
-  source: "gps_meter" | "estimate_fallback";
+  source: "gps_meter" | "estimate_fallback" | "route_estimate";
   distanceMeters: number;
   durationSeconds: number;
   waitSeconds: number;
@@ -170,6 +170,15 @@ export type FareSettlementRecord = {
 };
 
 /** Liquida con el mismo motor que la cotización y arma el registro histórico. */
+/**
+ * Taxímetro GPS en la liquidación: TARIFF_GPS_METER=on. Apagado por defecto:
+ * se liquida como siempre, con la distancia y duración estimadas de la ruta y
+ * la espera deducida de la velocidad (mismo cálculo para WhatsApp y app).
+ */
+export function isGpsMeterSettlementEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.TARIFF_GPS_METER ?? "off").trim().toLowerCase() === "on";
+}
+
 export async function settleFareWithMeter(input: {
   tripId: string;
   cityId: string;
@@ -177,17 +186,27 @@ export async function settleFareWithMeter(input: {
   startedAt: Date;
   finishedAt: Date;
   estimatedDistanceMeters: number | null;
+  estimatedDurationSeconds?: number | null;
   quotedFare: number | null;
   origin?: GeoRef;
   destination?: GeoRef;
 }): Promise<FareSettlementRecord> {
   const meter = await loadTripMeter(input.tripId);
-  const measured = measuredTripData({
-    meter,
-    startedAt: input.startedAt,
-    finishedAt: input.finishedAt,
-    estimatedDistanceMeters: input.estimatedDistanceMeters,
-  });
+  const gps = isGpsMeterSettlementEnabled();
+  const elapsedSeconds = Math.max(1, Math.round((input.finishedAt.getTime() - input.startedAt.getTime()) / 1000));
+  const measured: MeasuredTrip = gps
+    ? measuredTripData({
+        meter,
+        startedAt: input.startedAt,
+        finishedAt: input.finishedAt,
+        estimatedDistanceMeters: input.estimatedDistanceMeters,
+      })
+    : {
+        source: "route_estimate",
+        distanceMeters: input.estimatedDistanceMeters ?? 0,
+        durationSeconds: input.estimatedDurationSeconds ?? elapsedSeconds,
+        waitSeconds: 0,
+      };
 
   const quote = await finalizeFare({
     citySlug: input.citySlug,
@@ -197,8 +216,7 @@ export async function settleFareWithMeter(input: {
     durationSeconds: measured.durationSeconds,
     startedAt: input.startedAt,
     finishedAt: input.finishedAt,
-    waitSeconds: measured.waitSeconds,
-    deriveWaitFromSpeed: false,
+    ...(gps ? { waitSeconds: measured.waitSeconds, deriveWaitFromSpeed: false } : { deriveWaitFromSpeed: true }),
   });
 
   // La comisión es comercial: si falta su regla, la tarifa igual se liquida.
