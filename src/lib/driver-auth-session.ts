@@ -99,6 +99,62 @@ export async function clearDriverAuthSession(phone: string): Promise<void> {
   console.log("[driver-auth-session:clear]", { phone: normalized });
 }
 
+/**
+ * Cierra SOLO la sesión de WhatsApp. Si la fila guarda también el token de
+ * WhatXia Driver, se conserva (solo se apaga whatsapp_authenticated); si no,
+ * se elimina como antes. Espejo de revokeDriverAppToken.
+ */
+export async function endWhatsAppDriverSession(phone: string): Promise<void> {
+  const supabase = getSupabase();
+  const normalized = normalizePhone(phone);
+
+  const { data, error } = await supabase
+    .from("driver_auth_sessions")
+    .select("phone, token_hash")
+    .eq("phone", normalized)
+    .maybeSingle();
+  if (error) {
+    console.error("[driver-auth-session] error al leer (logout WhatsApp):", error);
+    throw error;
+  }
+  if (!data) return;
+
+  const query = data.token_hash
+    ? supabase
+        .from("driver_auth_sessions")
+        .update({ whatsapp_authenticated: false })
+        .eq("phone", normalized)
+    : supabase.from("driver_auth_sessions").delete().eq("phone", normalized);
+
+  const { error: writeError } = await query;
+  if (writeError) {
+    console.error("[driver-auth-session] error al cerrar sesión de WhatsApp:", writeError);
+    throw writeError;
+  }
+  console.log("[driver-auth-session:whatsapp-logout]", {
+    phone: normalized,
+    keptDriverApp: Boolean(data.token_hash),
+  });
+}
+
+/** ¿Tiene el conductor una sesión vigente en WhatXia Driver? */
+export async function hasActiveDriverAppSession(driverId: string): Promise<boolean> {
+  const { data, error } = await getSupabase()
+    .from("driver_auth_sessions")
+    .select("*")
+    .eq("driver_id", driverId)
+    .not("token_hash", "is", null);
+  if (error) {
+    console.error("[driver-auth-session] error al consultar sesión de la app:", error);
+    throw error;
+  }
+  const now = Date.now();
+  return (data ?? []).some((row) => {
+    const expiresAt = (row as { app_token_expires_at?: string | null }).app_token_expires_at;
+    return !expiresAt || Date.parse(expiresAt) > now;
+  });
+}
+
 export async function getAuthenticatedDriver(
   phone: string,
 ): Promise<DriverRow | null> {

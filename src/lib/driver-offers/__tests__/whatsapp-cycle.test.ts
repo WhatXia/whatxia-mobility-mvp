@@ -405,3 +405,25 @@ describe("webhook de Meta → despacho", () => {
     assert.ok(network.sent.every((m) => m.to === PASSENGER.phone), "ningún envío sale a números no autorizados");
   });
 });
+
+describe("ofertas solo por WhatXia Driver (DRIVER_OFFERS_WHATSAPP=off)", () => {
+  afterEach(() => {
+    delete process.env.DRIVER_OFFERS_WHATSAPP;
+    delete process.env.DRIVER_WHATSAPP_OPERATIONS;
+  });
+
+  test("el pasajero solicita normalmente; ningún conductor recibe la oferta por WhatsApp", async () => {
+    process.env.DRIVER_OFFERS_WHATSAPP = "off";
+    process.env.DRIVER_WHATSAPP_OPERATIONS = "off";
+    const beforeRequest = network.sent.length;
+    await passengerRequests();
+    assert.equal(trip().status, "SEARCHING", "el viaje se crea y queda buscando conductor");
+    const after = network.sent.slice(beforeRequest);
+    assert.equal(after.filter((m) => m.to === DRIVER_A.phone || m.to === DRIVER_B.phone).length, 0, "ningún mensaje a conductores");
+
+    // El pasajero puede cancelar por WhatsApp como siempre.
+    const { handleIncomingMessage } = await import("@/lib/whatsapp/handler");
+    await handleIncomingMessage({ phone: PASSENGER.phone, name: PASSENGER.name, text: "cancelar", button: null, location: null });
+    assert.match(String(trip().status), /CANCEL/);
+  });
+});

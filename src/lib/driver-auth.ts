@@ -22,10 +22,12 @@ import {
 } from "@/lib/supabase/drivers";
 import {
   createDriverAuthSession,
-  clearDriverAuthSession,
+  endWhatsAppDriverSession,
+  hasActiveDriverAppSession,
   getAuthenticatedDriver,
 } from "@/lib/driver-auth-session";
 import { EXPIRED_DOCS_MESSAGE } from "@/lib/driver-documents";
+import { isDriverWhatsAppOperationsEnabled } from "@/lib/driver-whatsapp-operations";
 import { sendExpiredDocumentsPrompt } from "@/lib/expired-docs-prompt";
 import { DRIVER_MENU_IDS, sendDriverMainMenu } from "@/lib/driver-menu";
 import {
@@ -491,11 +493,19 @@ export async function handleDriverAuthButton(
 export async function handleDriverLogout(phone: string): Promise<void> {
   const driver = await getAuthenticatedDriver(phone);
 
-  if (driver?.is_available) {
+  // La disponibilidad pertenece a WhatXia Driver: WhatsApp solo la cambia si
+  // las operaciones por WhatsApp siguen activas y el conductor no tiene sesión
+  // en la app.
+  if (
+    driver?.is_available &&
+    isDriverWhatsAppOperationsEnabled() &&
+    !(await hasActiveDriverAppSession(driver.id))
+  ) {
     await setDriverAvailability(driver.id, false);
   }
 
-  await clearDriverAuthSession(phone);
+  // Solo la sesión de WhatsApp: la de WhatXia Driver se conserva.
+  await endWhatsAppDriverSession(phone);
   await clearSession(phone);
 
   await sendTextMessage(

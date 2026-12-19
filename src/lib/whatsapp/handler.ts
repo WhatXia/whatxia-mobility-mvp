@@ -126,6 +126,7 @@ import {
   getTaximeterSession,
 } from "@/lib/taximeter-test";
 import { findDriverByPhone } from "@/lib/supabase/drivers";
+import { allowDriverWhatsAppOperation } from "@/lib/driver-whatsapp-operations";
 import { findPassengerByPhone } from "@/lib/supabase/passengers";
 import {
   continuePreferredNameFlow,
@@ -629,6 +630,7 @@ export async function handleIncomingMessage(
       return;
     }
 
+    if (!(await allowDriverWhatsAppOperation(message.phone, "cancel_menu"))) return;
     await sendDriverCancelCausalMenu(message.phone, cancelServicio.tripId);
     return;
   }
@@ -636,6 +638,7 @@ export async function handleIncomingMessage(
   const cancelCausal = parseCancelCausalButton(message.button);
 
   if (cancelCausal) {
+    if (!(await allowDriverWhatsAppOperation(message.phone, "cancel_causal"))) return;
     await cancelTripAsDriver(
       message.phone,
       cancelCausal.tripId,
@@ -666,6 +669,11 @@ export async function handleIncomingMessage(
   }
 
   const driverButton = parseDriverButton(message.button);
+
+  // Gestión de servicios del conductor: solo por WhatXia Driver si está apagada.
+  if (driverButton && !(await allowDriverWhatsAppOperation(message.phone, driverButton.action))) {
+    return;
+  }
 
   if (driverButton?.action === "accept") {
     await handleDriverAccept(message.phone, driverButton.tripId);
@@ -721,6 +729,7 @@ export async function handleIncomingMessage(
     if (!(await requireDriverAuthenticated(message.phone))) {
       return;
     }
+    if (!(await allowDriverWhatsAppOperation(message.phone, "toggle_availability"))) return;
     await handleToggleAvailability(message.phone);
     return;
   }
