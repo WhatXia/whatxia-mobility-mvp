@@ -7,6 +7,8 @@ import {
   parseIncomingWhatsAppEvent,
 } from "@/lib/whatsapp/webhook-parser";
 import { verifyWhatsAppSignature } from "@/lib/whatsapp/verify";
+import { claimInboundMessage } from "@/lib/whatsapp/inbound-dedup";
+import { isPhoneAllowedInStaging, maskPhone } from "@/lib/whatsapp/staging-guard";
 
 function resolveRequestId(request: NextRequest): string {
   return (
@@ -97,6 +99,20 @@ export async function POST(request: NextRequest) {
     }
 
     for (const event of parsed.events) {
+      // Staging: solo teléfonos de prueba autorizados (WHATSAPP_STAGING_ALLOWED_PHONES).
+      if (!isPhoneAllowedInStaging(event.phone)) {
+        console.warn("[webhook:staging] remitente no autorizado; mensaje ignorado", {
+          requestId,
+          phone: maskPhone(event.phone),
+        });
+        continue;
+      }
+      // Reintentos de Meta (mismo wamid): procesar una sola vez.
+      const claim = await claimInboundMessage(event.messageId, event.phone);
+      if (claim === "duplicate") {
+        console.log("[webhook:dedup] mensaje repetido ignorado", { requestId, messageId: event.messageId });
+        continue;
+      }
       // Contrato BUG-WEBHOOK-005: solo campos del parser central.
       const frontier = inboundEventToParsedMessage(event);
       const normalized = await normalizeParsedMessage(frontier);

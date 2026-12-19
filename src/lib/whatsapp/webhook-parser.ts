@@ -14,6 +14,8 @@ export type WhatsAppImageRef = {
 };
 
 export type WhatsAppInboundEvent = {
+  /** Id del mensaje en Meta (wamid). Sirve para no procesar dos veces un reintento. */
+  messageId: string | null;
   /** Remitente resuelto (wa_id / from). Nunca el nombre de perfil. */
   phone: string;
   /** Solo display; puede traer emojis, Instagram, caracteres especiales. */
@@ -393,6 +395,7 @@ export function parseIncomingWhatsAppEvent(
         }
 
         const event: WhatsAppInboundEvent = {
+          messageId: message ? asString(message.id) : null,
           phone,
           profileName,
           messageType,

@@ -1,3 +1,4 @@
+import { isPhoneAllowedInStaging, maskPhone } from "@/lib/whatsapp/staging-guard";
 type ReplyButton = {
   id: string;
   title: string;
@@ -29,6 +30,15 @@ async function sendMessage(payload: Record<string, unknown>) {
   if (isWhatsAppDryRun()) {
     console.log("[whatsapp:dry-run]", JSON.stringify(payload));
     return { messages: [{ id: `wamid.dryrun.${Date.now()}` }] };
+  }
+
+  // Staging con número real: solo se envía a teléfonos de prueba autorizados.
+  const to = typeof payload.to === "string" ? payload.to : "";
+  if (!isPhoneAllowedInStaging(to)) {
+    console.warn("[whatsapp:staging-blocked] destinatario no autorizado; no se envía", {
+      to: maskPhone(to),
+    });
+    return { messages: [{ id: `wamid.staging-blocked.${Date.now()}` }] };
   }
 
   const { token, phoneNumberId, apiVersion } = getConfig();

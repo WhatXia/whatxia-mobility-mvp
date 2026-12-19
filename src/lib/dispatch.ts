@@ -1041,8 +1041,16 @@ export async function handleDriverAppAccept(
     openedTunnelId: committed.openedTunnelId,
   });
 
+  // La asignación ya quedó confirmada: un fallo de ETA o de aviso al pasajero
+  // no se devuelve como error, porque el conductor quedaría sin viaje en la app
+  // mientras el viaje (y su disponibilidad) ya son suyos. Se registra y sigue.
   if (!committed.passengerNotified || !committed.etaTrip) {
-    return { ok: false, reason: "ETA_NOT_SAVED" };
+    console.error("[dispatch:accept] asignado sin ETA o sin aviso al pasajero", {
+      trip_id: committed.assigned.id,
+      driver_id: context.driver.id,
+      eta_failed: committed.etaFailed,
+      passenger_notified: committed.passengerNotified,
+    });
   }
 
   // Código de seguridad: solo con TRIP_PICKUP_CODE=on y solo canal app.
@@ -1052,7 +1060,7 @@ export async function handleDriverAppAccept(
   return {
     ok: true,
     reason: "ASSIGNED",
-    trip: driverAcceptTripView(committed.etaTrip, context.driver.id),
+    trip: driverAcceptTripView(committed.etaTrip ?? committed.assigned, context.driver.id),
   };
 }
 

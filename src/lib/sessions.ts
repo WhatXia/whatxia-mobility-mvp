@@ -150,6 +150,30 @@ export async function upsertSession(
   return session;
 }
 
+/**
+ * Cambia el estado de la sesión solo si sigue en `from` (escritura condicional).
+ * Devuelve false si otro mensaje ya lo cambió: evita, por ejemplo, que dos
+ * toques simultáneos de «Solicitar» creen dos viajes.
+ */
+export async function claimSessionState(
+  phone: string,
+  from: UserState,
+  to: UserState,
+): Promise<boolean> {
+  const { data, error } = await getSupabase()
+    .from("conversation_sessions")
+    .update({ state: to, updated_at: new Date().toISOString() })
+    .eq("phone", normalizePhone(phone))
+    .eq("state", from)
+    .select("phone");
+
+  if (error) {
+    console.error("[session] error al reclamar estado:", error);
+    throw error;
+  }
+  return (data?.length ?? 0) > 0;
+}
+
 export async function clearSession(phone: string): Promise<void> {
   const supabase = getSupabase();
   const normalized = normalizePhone(phone);

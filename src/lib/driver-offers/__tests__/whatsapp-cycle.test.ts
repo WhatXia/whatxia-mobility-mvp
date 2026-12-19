@@ -281,3 +281,127 @@ describe("ciclo de movilidad solo por WhatsApp", () => {
     assert.ok(reoffers.every((m) => m.to !== DRIVER_A.phone), "no se le reofrece al que canceló");
   });
 });
+
+// --- Webhook real de Meta: firma, deduplicación y protección de staging -----
+
+const APP_SECRET = "test-app-secret-no-real";
+
+function webhookPayload(messageId: string, phone: string, buttonId: string) {
+  return {
+    object: "whatsapp_business_account",
+    entry: [
+      {
+        id: "waba-test",
+        changes: [
+          {
+            field: "messages",
+            value: {
+              messaging_product: "whatsapp",
+              metadata: { display_phone_number: "570000000000", phone_number_id: "000000" },
+              contacts: [{ profile: { name: PASSENGER.name }, wa_id: phone }],
+              messages: [
+                {
+                  from: phone,
+                  id: messageId,
+                  timestamp: String(Math.floor(Date.now() / 1000)),
+                  type: "interactive",
+                  interactive: { type: "button_reply", button_reply: { id: buttonId, title: "✅ Solicitar" } },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+async function deliver(payload: unknown, options: { sign?: boolean } = {}) {
+  const { createHmac } = await import("node:crypto");
+  const { NextRequest } = await import("next/server");
+  const { POST } = await import("@/app/api/webhook/route");
+  const body = JSON.stringify(payload);
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (options.sign !== false) {
+    headers["x-hub-signature-256"] = "sha256=" + createHmac("sha256", APP_SECRET).update(body, "utf8").digest("hex");
+  }
+  const response = await POST(new NextRequest("http://localhost/api/webhook", { method: "POST", body, headers }));
+  return response.status;
+}
+
+describe("webhook de Meta → despacho", () => {
+  const saved = { ...process.env };
+
+  beforeEach(() => {
+    network.restore();
+    network = installFakeNetwork({ tables: { ...tables(), whatsapp_inbound_messages: [] }, uniqueKeys: { whatsapp_inbound_messages: ["wamid"] } });
+    process.env.WHATSAPP_APP_SECRET = APP_SECRET;
+    delete process.env.WHATXIA_ENV;
+    delete process.env.WHATSAPP_STAGING_ALLOWED_PHONES;
+  });
+
+  afterEach(() => {
+    for (const key of ["WHATSAPP_APP_SECRET", "WHATXIA_ENV", "WHATSAPP_STAGING_ALLOWED_PHONES", "WHATSAPP_VERIFY_TOKEN"]) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  });
+
+  async function requestButton() {
+    const { BOOKING_BUTTON_IDS } = await import("@/lib/booking/flow");
+    return BOOKING_BUTTON_IDS.REQUEST_TRIP;
+  }
+
+  test("verificación de Meta: devuelve hub.challenge solo con el verify token correcto", async () => {
+    process.env.WHATSAPP_VERIFY_TOKEN = "verify-test";
+    const { NextRequest } = await import("next/server");
+    const { GET } = await import("@/app/api/webhook/route");
+    const ok = await GET(new NextRequest("http://localhost/api/webhook?hub.mode=subscribe&hub.verify_token=verify-test&hub.challenge=42"));
+    assert.equal(ok.status, 200);
+    assert.equal(await ok.text(), "42");
+    const bad = await GET(new NextRequest("http://localhost/api/webhook?hub.mode=subscribe&hub.verify_token=otro&hub.challenge=42"));
+    assert.equal(bad.status, 403);
+  });
+
+  test("firma inválida: 401 y no se crea viaje", async () => {
+    const status = await deliver(webhookPayload("wamid.A", PASSENGER.phone, await requestButton()), { sign: false });
+    assert.equal(status, 401);
+    assert.equal(network.tables.trips.length, 0);
+  });
+
+  test("mensaje firmado crea un viaje y lo publica; el reintento con el mismo wamid no duplica", async () => {
+    const payload = webhookPayload("wamid.B", PASSENGER.phone, await requestButton());
+    assert.equal(await deliver(payload), 200);
+    assert.equal(network.tables.trips.length, 1);
+    assert.equal(network.tables.trips[0].status, "SEARCHING");
+    assert.equal(await deliver(payload), 200, "Meta recibe 200 también en el reintento");
+    assert.equal(network.tables.trips.length, 1, "el reintento no crea otro viaje");
+    assert.equal(network.tables.whatsapp_inbound_messages.length, 1);
+  });
+
+  test("dos «Solicitar» simultáneos (wamid distintos) crean un solo viaje", async () => {
+    const button = await requestButton();
+    const statuses = await Promise.all([
+      deliver(webhookPayload("wamid.C1", PASSENGER.phone, button)),
+      deliver(webhookPayload("wamid.C2", PASSENGER.phone, button)),
+    ]);
+    assert.deepEqual(statuses, [200, 200]);
+    assert.equal(network.tables.trips.length, 1);
+  });
+
+  test("staging sin lista de teléfonos: ignora el mensaje (no responde ni crea viaje)", async () => {
+    process.env.WHATXIA_ENV = "staging";
+    const sentBefore = network.sent.length;
+    assert.equal(await deliver(webhookPayload("wamid.D", PASSENGER.phone, await requestButton())), 200);
+    assert.equal(network.tables.trips.length, 0);
+    assert.equal(network.sent.length, sentBefore);
+  });
+
+  test("staging con el teléfono autorizado: procesa y solo envía a teléfonos autorizados", async () => {
+    process.env.WHATXIA_ENV = "staging";
+    process.env.WHATSAPP_STAGING_ALLOWED_PHONES = `+${PASSENGER.phone}`;
+    assert.equal(await deliver(webhookPayload("wamid.E", PASSENGER.phone, await requestButton())), 200);
+    assert.equal(network.tables.trips.length, 1);
+    assert.ok(network.sent.every((m) => m.to === PASSENGER.phone), "ningún envío sale a números no autorizados");
+  });
+});

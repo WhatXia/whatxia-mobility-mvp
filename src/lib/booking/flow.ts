@@ -1451,6 +1451,13 @@ export async function handleBookingMessage(
     }
 
     if (message.button === BOOKING_BUTTON_IDS.REQUEST_TRIP) {
+      // Solo el primer «Solicitar» lanza el viaje; un toque repetido o un
+      // reintento concurrente encuentra la sesión ya en SEARCHING_DRIVER.
+      const { claimSessionState } = await import("@/lib/sessions");
+      if (!(await claimSessionState(phone, "WAITING_QUOTE_CONFIRM", "SEARCHING_DRIVER"))) {
+        console.warn("[booking] Solicitar repetido ignorado (la sesión ya cambió)", { phone });
+        return true;
+      }
       await launchTripFromDraft(phone, name, draft);
       return true;
     }

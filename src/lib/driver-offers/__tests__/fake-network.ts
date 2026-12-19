@@ -24,6 +24,8 @@ export const FAKE_SUPABASE_URL = "http://fake-supabase.test";
 
 type FakeOptions = {
   tables: Record<string, Row[]>;
+  /** Claves únicas por tabla: un insert repetido responde 409 / 23505 como Postgres. */
+  uniqueKeys?: Record<string, string[]>;
   /** Tablas que responden error 500 (p. ej. simular migración faltante). */
   failingTables?: string[];
   /** Teléfonos a los que Meta responde error. */
@@ -209,6 +211,11 @@ export function installFakeNetwork(options: FakeOptions) {
         const upsert = (headers.get("prefer") ?? "").includes("merge-duplicates");
         const conflictKeys = url.searchParams.get("on_conflict")?.split(",") ?? ["id", "phone"];
         const stored: Row[] = [];
+        const unique = options.uniqueKeys?.[table];
+        if (!upsert && unique) {
+          const clash = incoming.some((row) => rows.some((r) => unique.every((k) => r[k] === row[k])));
+          if (clash) return json(409, { code: "23505", message: `duplicate key value violates unique constraint on ${table}` });
+        }
         for (const row of incoming) {
           const keys = conflictKeys.filter((k) => row[k] !== undefined);
           const existing = upsert && keys.length > 0
